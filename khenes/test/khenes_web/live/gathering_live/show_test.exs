@@ -140,13 +140,13 @@ defmodule KhenesWeb.GatheringLive.ShowTest do
       {:ok, lv, _html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
       lv |> element("button", "Record from now") |> render_click()
 
-      assert render(lv) =~ "Recording — 0s"
+      assert render(lv) =~ "Recording, 0s"
 
       send(lv.pid, {:segment, 1})
-      assert render(lv) =~ "Recording — 4s"
+      assert render(lv) =~ "Recording, 4s"
 
       send(lv.pid, {:segment, 2})
-      assert render(lv) =~ "Recording — 8s"
+      assert render(lv) =~ "Recording, 8s"
     end
   end
 

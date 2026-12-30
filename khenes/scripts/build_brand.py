@@ -4,17 +4,20 @@
 Needs google-chrome (SVG rasteriser) and Pillow. Run from anywhere:
     python3 scripts/build_brand.py
 """
+import base64
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "assets/LOGO/khenes-mark.svg"
 STATIC = ROOT / "priv/static"
-DARK = (26, 26, 26, 255)  # manifest.webmanifest background_color
+FONT = STATIC / "fonts/newsreader-latin-wght-normal.woff2"
+RED = (155, 15, 15, 255)  # --color-primary (light) and manifest theme_color
+PAPER, INK = "#fbfaf8", "#171412"
 
 
 def rasterise(svg: str, size: int, work: Path) -> Image.Image:
@@ -42,31 +45,44 @@ def fit(mark: Image.Image, size: int, fill: float, background=(0, 0, 0, 0)) -> I
     return canvas
 
 
+def tile(mark: Image.Image, size: int, fill: float, rounded: bool) -> Image.Image:
+    """White mark on a flat red square (rounded where the OS will not mask it)."""
+    white = Image.new("RGBA", mark.size, (255, 255, 255, 255))
+    white.putalpha(mark.getchannel("A"))
+    square = fit(white, size, fill, RED)
+    if rounded:
+        big = Image.new("L", (size * 4, size * 4), 0)
+        ImageDraw.Draw(big).rounded_rectangle((0, 0, size * 4 - 1, size * 4 - 1), radius=size * 0.8, fill=255)
+        square.putalpha(big.resize((size, size), Image.LANCZOS))
+    return square
+
+
 def main() -> None:
     source = SOURCE.read_text()
+    inner = source[source.index(">") + 1 : source.rindex("</svg>")]
+    font = base64.b64encode(FONT.read_bytes()).decode()
+    lockup = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 2000" width="2000" height="2000">'
+        f"<style>@font-face{{font-family:N;font-weight:200 800;src:url(data:font/woff2;base64,{font})}}"
+        "text{font-family:N;text-anchor:middle}</style>"
+        f'<rect width="2000" height="2000" fill="{PAPER}"/>'
+        f'<g transform="translate(645 330) scale(0.7)">{inner}</g>'
+        f'<text x="1000" y="1450" font-size="330" font-weight="600" fill="{INK}">Khenes</text>'
+        f'<text x="1000" y="1600" font-size="96" font-style="italic" fill="{INK}">The gathering place</text>'
+        "</svg>"
+    )
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         mark = rasterise(source.replace('width="1000" height="1000"', 'width="2000" height="2000"', 1), 2000, work)
-
-        inner = source[source.index(">") + 1 : source.rindex("</svg>")]
-        lockup = (
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 2000" width="2000" height="2000">'
-            f'<g transform="translate(600 480) scale(0.8)">{inner}</g>'
-            '<g font-family="\'Open Sans\', \'Noto Sans\', sans-serif" text-anchor="middle">'
-            '<text x="1010" y="1525" font-size="220" letter-spacing="20" fill="#aa0303">KHENES</text>'
-            '<text x="1000" y="1615" font-size="74" fill="#ff1a1a">The gathering place...</text>'
-            "</g></svg>"
-        )
         rasterise(lockup, 2000, work).save(ROOT / "assets/LOGO/khenes.png", optimize=True)
 
-        fit(mark, 867, 0.95).save(STATIC / "images/khenes-mark.png", optimize=True)
-        icons = STATIC / "images/icons"
-        fit(mark, 192, 0.92).save(icons / "icon-192.png", optimize=True)
-        fit(mark, 512, 0.92).save(icons / "icon-512.png", optimize=True)
-        # maskable: keep inside the central safe circle (80% of the width)
-        fit(mark, 512, 0.56, DARK).save(icons / "icon-maskable-512.png", optimize=True)
-        fit(mark, 180, 0.66, DARK).save(icons / "apple-touch-icon.png", optimize=True)
-        fit(mark, 48, 0.98).save(STATIC / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
+    icons = STATIC / "images/icons"
+    tile(mark, 192, 0.62, True).save(icons / "icon-192.png", optimize=True)
+    tile(mark, 512, 0.62, True).save(icons / "icon-512.png", optimize=True)
+    # maskable and apple: the OS rounds these, and may crop to the central 80%
+    tile(mark, 512, 0.52, False).save(icons / "icon-maskable-512.png", optimize=True)
+    tile(mark, 180, 0.60, False).save(icons / "apple-touch-icon.png", optimize=True)
+    tile(mark, 48, 0.70, True).save(STATIC / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
 
 
 if __name__ == "__main__":

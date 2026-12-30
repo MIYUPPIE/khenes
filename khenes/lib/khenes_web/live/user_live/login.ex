@@ -3,33 +3,19 @@ defmodule KhenesWeb.UserLive.Login do
 
   alias Khenes.Accounts
 
-  @input_class "w-full input border border-base-content/10 bg-base-100/80 text-base-content placeholder:text-base-content/40 h-12 text-sm rounded-xl focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-
   @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="mx-auto w-full max-w-sm py-4">
-        <.auth_logo />
+      <div class="mx-auto w-full max-w-sm">
+        <.page_header
+          title="Log in"
+          subtitle={@current_scope && "Reauthenticate to perform sensitive actions on your account."}
+        />
 
-        <div
-          id="login-card"
-          phx-hook="Tilt"
-          class="tilt glass depth-card rounded-2xl p-6 rise-in border border-base-content/10"
-          style="animation-delay: 80ms"
-        >
-          <div
-            :if={@current_scope}
-            class="mb-4 text-center text-xs text-base-content/70"
-          >
-            Reauthenticate to perform sensitive actions on your account.
-          </div>
-
-          <div :if={local_mail_adapter?()} class="alert alert-info mb-4 text-xs">
-            <.icon name="hero-information-circle" class="size-4 shrink-0" />
-            <span>
-              Local mail adapter — view sent emails at <.link href="/dev/mailbox" class="underline">/dev/mailbox</.link>.
-            </span>
+        <div class="border-t border-rule pt-6">
+          <div :if={local_mail_adapter?()} class="note mb-5">
+            Local mail adapter. View sent emails at <.link href="/dev/mailbox" class="link">/dev/mailbox</.link>.
           </div>
 
           <.form
@@ -50,7 +36,6 @@ defmodule KhenesWeb.UserLive.Login do
               autocomplete="username"
               spellcheck="false"
               required
-              class={@input_class}
               phx-mounted={JS.focus()}
             />
             <.input
@@ -60,19 +45,18 @@ defmodule KhenesWeb.UserLive.Login do
               autocomplete="current-password"
               spellcheck="false"
               required
-              class={@input_class}
             />
             <div class="flex justify-end -mt-2">
               <button
                 type="button"
                 phx-click="forgot_password"
-                class="text-xs text-base-content/60 hover:text-primary underline-offset-4 hover:underline transition-colors"
+                class="link text-sm"
               >
                 Forgot password?
               </button>
             </div>
             <input type="hidden" name={@form[:remember_me].name} value="true" />
-            <.button class="btn btn-primary w-full h-12 text-sm font-bold text-white depth-glow active:scale-[0.97] transition-all">
+            <.button class="btn btn-primary btn-lg w-full">
               Login
             </.button>
           </.form>
@@ -85,7 +69,7 @@ defmodule KhenesWeb.UserLive.Login do
             phx-submit="submit_magic"
             class="space-y-4"
           >
-            <p :if={@reset_intent} class="text-xs text-base-content/60 -mt-1">
+            <p :if={@reset_intent} class="text-sm text-ink-2">
               We'll email you a secure link. Use it to log in, then set a new password from Settings.
             </p>
             <.input
@@ -95,19 +79,18 @@ defmodule KhenesWeb.UserLive.Login do
               autocomplete="username"
               spellcheck="false"
               required
-              class={@input_class}
               phx-mounted={JS.focus()}
             />
-            <.button class="btn btn-primary w-full h-12 text-sm font-bold text-white depth-glow active:scale-[0.97] transition-all">
+            <.button class="btn btn-primary btn-lg w-full">
               {if @reset_intent, do: "Email Me a Password Reset Link", else: "Email Me a Login Link"}
             </.button>
           </.form>
 
-          <div class="mt-6 flex flex-col items-center gap-2.5 text-xs">
+          <div class="mt-6 pt-5 border-t border-rule flex flex-col items-start gap-3">
             <button
               type="button"
               phx-click="toggle_mode"
-              class="text-base-content/60 hover:text-primary underline-offset-4 hover:underline transition-colors"
+              class="link text-sm"
             >
               <%= cond do %>
                 <% @mode == :password -> %>
@@ -122,7 +105,7 @@ defmodule KhenesWeb.UserLive.Login do
             <.link
               :if={!@current_scope}
               navigate={~p"/users/register"}
-              class="font-bold text-base-content hover:text-primary transition-colors"
+              class="link text-sm"
             >
               Don't have an account? Sign Up
             </.link>
@@ -143,8 +126,7 @@ defmodule KhenesWeb.UserLive.Login do
 
     {:ok,
      socket
-     |> assign(form: form, trigger_submit: false, mode: :password, reset_intent: false)
-     |> assign(:input_class, @input_class)}
+     |> assign(form: form, trigger_submit: false, mode: :password, reset_intent: false)}
   end
 
   @impl true

@@ -9,11 +9,7 @@ defmodule KhenesWeb.CoreComponents do
   them in any way you want, based on your application growth and needs.
 
   The foundation for styling is Tailwind CSS, a utility-first CSS framework,
-  augmented with daisyUI, a Tailwind CSS plugin that provides UI components
-  and themes. Here are useful references:
-
-    * [daisyUI](https://daisyui.com/docs/intro/) - a good place to get
-      started and see the available components.
+  with the hand-written component classes in `assets/css/app.css`. References:
 
     * [Tailwind CSS](https://tailwindcss.com) - the foundational framework
       we build on. You will use it for layout, sizing, flexbox, grid, and
@@ -68,25 +64,22 @@ defmodule KhenesWeb.CoreComponents do
       id={@id}
       phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
       role="alert"
-      class="toast toast-bottom toast-center z-50 bottom-24"
+      class={[
+        "flex items-start gap-3 rounded-lg border p-4 text-sm cursor-pointer bg-surface",
+        @kind == :info && "border-rule-strong",
+        @kind == :error && "border-red"
+      ]}
       {@rest}
     >
-      <div class={[
-        "alert w-80 sm:w-96 max-w-80 sm:max-w-96 text-wrap",
-        @kind == :info && "alert-info",
-        @kind == :error && "alert-error"
-      ]}>
-        <.icon :if={@kind == :info} name="hero-information-circle" class="size-5 shrink-0" />
-        <.icon :if={@kind == :error} name="hero-exclamation-circle" class="size-5 shrink-0" />
-        <div>
-          <p :if={@title} class="font-semibold">{@title}</p>
-          <p>{msg}</p>
-        </div>
-        <div class="flex-1" />
-        <button type="button" class="group self-start cursor-pointer" aria-label={gettext("close")}>
-          <.icon name="hero-x-mark" class="size-5 opacity-40 group-hover:opacity-70" />
-        </button>
+      <.icon :if={@kind == :info} name="hero-check-circle" class="size-5 shrink-0 text-ok" />
+      <.icon :if={@kind == :error} name="hero-exclamation-circle" class="size-5 shrink-0 text-red" />
+      <div class="flex-1 min-w-0">
+        <p :if={@title} class="font-semibold">{@title}</p>
+        <p class="break-words">{msg}</p>
       </div>
+      <button type="button" class="cursor-pointer text-ink-3" aria-label={gettext("close")}>
+        <.icon name="hero-x-mark" class="size-4" />
+      </button>
     </div>
     """
   end
@@ -106,12 +99,7 @@ defmodule KhenesWeb.CoreComponents do
   slot :inner_block, required: true
 
   def button(%{rest: rest} = assigns) do
-    variants = %{"primary" => "btn-primary text-white", nil => "btn-primary text-white"}
-
-    assigns =
-      assign_new(assigns, :class, fn ->
-        ["btn", Map.fetch!(variants, assigns[:variant]), "active:scale-95 transition-transform"]
-      end)
+    assigns = assign_new(assigns, :class, fn -> "btn btn-primary" end)
 
     if rest[:href] || rest[:navigate] || rest[:patch] do
       ~H"""
@@ -217,7 +205,7 @@ defmodule KhenesWeb.CoreComponents do
       end)
 
     ~H"""
-    <div class="fieldset mb-2">
+    <div>
       <label for={@id}>
         <input
           type="hidden"
@@ -226,14 +214,14 @@ defmodule KhenesWeb.CoreComponents do
           disabled={@rest[:disabled]}
           form={@rest[:form]}
         />
-        <span class="label">
+        <span class="flex items-center gap-2 text-sm">
           <input
             type="checkbox"
             id={@id}
             name={@name}
             value="true"
             checked={@checked}
-            class={@class || "checkbox checkbox-sm"}
+            class={@class || "size-4 accent-red"}
             {@rest}
           />{@label}
         </span>
@@ -245,13 +233,13 @@ defmodule KhenesWeb.CoreComponents do
 
   def input(%{type: "select"} = assigns) do
     ~H"""
-    <div class="fieldset mb-2">
+    <div>
       <label for={@id}>
-        <span :if={@label} class="label mb-1">{@label}</span>
+        <span :if={@label} class="label">{@label}</span>
         <select
           id={@id}
           name={@name}
-          class={[@class || "w-full select", @errors != [] && (@error_class || "select-error")]}
+          class={[@class || "field", @errors != [] && (@error_class || "field-error")]}
           multiple={@multiple}
           {@rest}
         >
@@ -266,15 +254,15 @@ defmodule KhenesWeb.CoreComponents do
 
   def input(%{type: "textarea"} = assigns) do
     ~H"""
-    <div class="fieldset mb-2">
+    <div>
       <label for={@id}>
-        <span :if={@label} class="label mb-1">{@label}</span>
+        <span :if={@label} class="label">{@label}</span>
         <textarea
           id={@id}
           name={@name}
           class={[
-            @class || "w-full textarea",
-            @errors != [] && (@error_class || "textarea-error")
+            @class || "field",
+            @errors != [] && (@error_class || "field-error")
           ]}
           {@rest}
         >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
@@ -287,18 +275,17 @@ defmodule KhenesWeb.CoreComponents do
   # All other inputs text, datetime-local, url, password, etc. are handled here...
   def input(assigns) do
     ~H"""
-    <div class="fieldset mb-2">
+    <div>
       <label for={@id}>
-        <span :if={@label} class="label mb-1">{@label}</span>
+        <span :if={@label} class="label">{@label}</span>
         <input
           type={@type}
           name={@name}
           id={@id}
           value={Phoenix.HTML.Form.normalize_value(@type, @value)}
           class={[
-            @class ||
-              "w-full input bg-base-200/60 border-base-content/10 focus:border-primary/60 transition-colors",
-            @errors != [] && (@error_class || "input-error")
+            @class || "field",
+            @errors != [] && (@error_class || "field-error")
           ]}
           {@rest}
         />
@@ -311,7 +298,7 @@ defmodule KhenesWeb.CoreComponents do
   # Helper used by inputs to generate form errors
   defp error(assigns) do
     ~H"""
-    <p class="mt-1.5 flex gap-2 items-center text-sm text-error">
+    <p class="mt-1.5 flex gap-2 items-center text-sm text-red">
       <.icon name="hero-exclamation-circle" class="size-5" />
       {render_slot(@inner_block)}
     </p>
@@ -319,176 +306,24 @@ defmodule KhenesWeb.CoreComponents do
   end
 
   @doc """
-  Renders the responsive Khenes logo + wordmark.
-
-  ## Options
-  - `size`: size class for the mark container (e.g. "size-8 sm:size-9" or "size-16 sm:size-20")
-  - `text_size`: size class for text (e.g. "text-base sm:text-lg")
-  - `show_text`: boolean (default true)
-  - `direction`: :horizontal (default) or :vertical
+  The Khenes lockup: the K mark and the wordmark. The mark is inline so it
+  takes the theme's red. Its paths match `assets/LOGO/khenes-mark.svg`.
   """
-  attr :size, :string, default: "size-8 sm:size-9"
-  attr :text_size, :string, default: "text-base sm:text-lg"
-  attr :show_text, :boolean, default: true
-  attr :direction, :atom, default: :horizontal
-  attr :class, :string, default: nil
+  attr :class, :any, default: nil
 
   def logo(assigns) do
     ~H"""
-    <div class={[
-      "flex items-center shrink-0 group transition-all",
-      @direction == :vertical && "flex-col gap-2 sm:gap-3 text-center",
-      @direction == :horizontal && "gap-2 sm:gap-2.5",
-      @class
-    ]}>
-      <div class={[
-        "relative flex items-center justify-center rounded-xl bg-gradient-to-br from-primary to-rose-600 p-0.5 shadow-md group-hover:scale-105 transition-transform duration-200 shrink-0",
-        @size
-      ]}>
-        <img
-          src={~p"/images/khenes-mark.png"}
-          class="size-full object-contain rounded-lg"
-          alt="Khenes"
+    <span class={["flex items-center gap-2 text-ink", @class]}>
+      <svg viewBox="160 80 690 840" class="h-5 w-auto fill-red" aria-hidden="true">
+        <rect x="160" y="80" width="190" height="840" />
+        <path d="M390 340 C540 340 640 240 640 80 L850 80 C850 350 660 482 390 482 Z" />
+        <path
+          d="M390 340 C540 340 640 240 640 80 L850 80 C850 350 660 482 390 482 Z"
+          transform="matrix(1 0 0 -1 0 1000)"
         />
-      </div>
-      <span
-        :if={@show_text}
-        class={[
-          "font-display font-bold tracking-wider text-base-content group-hover:text-primary transition-colors select-none shrink-0",
-          @text_size
-        ]}
-      >
-        KHENES
-      </span>
-    </div>
-    """
-  end
-
-  @doc """
-  Renders the Khenes mark + wordmark, centered — used above every auth form.
-  """
-  def auth_logo(assigns) do
-    ~H"""
-    <.link navigate={~p"/"} class="inline-block mb-6 sm:mb-8 rise-in max-w-full">
-      <.logo
-        size="size-14 sm:size-20"
-        text_size="text-2xl sm:text-3xl"
-        direction={:vertical}
-      />
-    </.link>
-    """
-  end
-
-  @doc """
-  Renders a header with title.
-  """
-  slot :inner_block, required: true
-  slot :subtitle
-  slot :actions
-
-  def header(assigns) do
-    ~H"""
-    <header class={[@actions != [] && "flex items-center justify-between gap-6", "pb-4"]}>
-      <div>
-        <h1 class="text-lg font-semibold leading-8">
-          {render_slot(@inner_block)}
-        </h1>
-        <p :if={@subtitle != []} class="text-sm text-base-content/70">
-          {render_slot(@subtitle)}
-        </p>
-      </div>
-      <div class="flex-none">{render_slot(@actions)}</div>
-    </header>
-    """
-  end
-
-  @doc """
-  Renders a table with generic styling.
-
-  ## Examples
-
-      <.table id="users" rows={@users}>
-        <:col :let={user} label="id">{user.id}</:col>
-        <:col :let={user} label="username">{user.username}</:col>
-      </.table>
-  """
-  attr :id, :string, required: true
-  attr :rows, :list, required: true
-  attr :row_id, :any, default: nil, doc: "the function for generating the row id"
-  attr :row_click, :any, default: nil, doc: "the function for handling phx-click on each row"
-
-  attr :row_item, :any,
-    default: &Function.identity/1,
-    doc: "the function for mapping each row before calling the :col and :action slots"
-
-  slot :col, required: true do
-    attr :label, :string
-  end
-
-  slot :action, doc: "the slot for showing user actions in the last table column"
-
-  def table(assigns) do
-    assigns =
-      with %{rows: %Phoenix.LiveView.LiveStream{}} <- assigns do
-        assign(assigns, row_id: assigns.row_id || fn {id, _item} -> id end)
-      end
-
-    ~H"""
-    <table class="table table-zebra">
-      <thead>
-        <tr>
-          <th :for={col <- @col}>{col[:label]}</th>
-          <th :if={@action != []}>
-            <span class="sr-only">{gettext("Actions")}</span>
-          </th>
-        </tr>
-      </thead>
-      <tbody id={@id} phx-update={is_struct(@rows, Phoenix.LiveView.LiveStream) && "stream"}>
-        <tr :for={row <- @rows} id={@row_id && @row_id.(row)}>
-          <td
-            :for={col <- @col}
-            phx-click={@row_click && @row_click.(row)}
-            class={@row_click && "hover:cursor-pointer"}
-          >
-            {render_slot(col, @row_item.(row))}
-          </td>
-          <td :if={@action != []} class="w-0 font-semibold">
-            <div class="flex gap-4">
-              <%= for action <- @action do %>
-                {render_slot(action, @row_item.(row))}
-              <% end %>
-            </div>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    """
-  end
-
-  @doc """
-  Renders a data list.
-
-  ## Examples
-
-      <.list>
-        <:item title="Title">{@post.title}</:item>
-        <:item title="Views">{@post.views}</:item>
-      </.list>
-  """
-  slot :item, required: true do
-    attr :title, :string, required: true
-  end
-
-  def list(assigns) do
-    ~H"""
-    <ul class="list">
-      <li :for={item <- @item} class="list-row">
-        <div class="list-col-grow">
-          <div class="font-bold">{item.title}</div>
-          <div>{render_slot(item)}</div>
-        </div>
-      </li>
-    </ul>
+      </svg>
+      <span class="font-serif text-2xl font-semibold leading-none">Khenes</span>
+    </span>
     """
   end
 
@@ -508,7 +343,7 @@ defmodule KhenesWeb.CoreComponents do
   ## Examples
 
       <.icon name="hero-x-mark" />
-      <.icon name="hero-arrow-path" class="ml-1 size-3 motion-safe:animate-spin" />
+      <.icon name="hero-arrow-path" class="ml-1 size-3" />
   """
   attr :name, :string, required: true
   attr :class, :any, default: "size-4"
@@ -553,7 +388,7 @@ defmodule KhenesWeb.CoreComponents do
     >
       <div
         id={"#{@id}-bg"}
-        class="bg-black/70 backdrop-blur-sm fixed inset-0 transition-opacity"
+        class="bg-black/60 fixed inset-0 transition-opacity"
         aria-hidden="true"
       />
       <div
@@ -570,13 +405,13 @@ defmodule KhenesWeb.CoreComponents do
               phx-window-keydown={JS.exec("data-cancel", to: "##{@id}")}
               phx-key="escape"
               phx-click-away={JS.exec("data-cancel", to: "##{@id}")}
-              class="relative hidden rounded-t-3xl sm:rounded-3xl glass-panel depth-card p-5 sm:p-6 border border-base-content/10 transition"
+              class="relative hidden rounded-t-xl sm:rounded-xl bg-surface p-5 sm:p-6 border border-rule transition"
             >
               <div class="absolute top-4 right-4">
                 <button
                   phx-click={JS.exec("data-cancel", to: "##{@id}")}
                   type="button"
-                  class="-m-2.5 flex-none p-2.5 text-base-content/40 hover:text-base-content transition-colors"
+                  class="-m-2.5 flex-none p-2.5 cursor-pointer text-ink-3 hover:text-ink"
                   aria-label="close"
                 >
                   <.icon name="hero-x-mark" class="size-5" />

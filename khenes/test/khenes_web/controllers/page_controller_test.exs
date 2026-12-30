@@ -3,7 +3,7 @@ defmodule KhenesWeb.PageControllerTest do
 
   test "GET / shows the public landing page when signed out", %{conn: conn} do
     conn = get(conn, ~p"/")
-    assert html_response(conn, 200) =~ "KHENES"
+    assert html_response(conn, 200) =~ "Khenes"
     assert html_response(conn, 200) =~ ~p"/users/register"
     assert html_response(conn, 200) =~ ~p"/users/log-in"
   end

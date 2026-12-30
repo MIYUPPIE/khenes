@@ -9,7 +9,7 @@ defmodule KhenesWeb.UserLive.LoginTest do
     test "renders login page", %{conn: conn} do
       {:ok, _lv, html} = live(conn, ~p"/users/log-in")
 
-      assert html =~ "KHENES"
+      assert html =~ "Khenes"
       assert html =~ "Sign Up"
       assert html =~ "Login"
       assert html =~ "Log in with an emailed link instead"

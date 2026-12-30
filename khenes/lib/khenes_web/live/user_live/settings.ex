@@ -8,25 +8,12 @@ defmodule KhenesWeb.UserLive.Settings do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="mx-auto w-full max-w-md space-y-6 py-2">
-        <div class="flex items-center gap-3 border-b border-base-content/10 pb-4 rise-in">
-          <div class="flex items-center justify-center size-10 rounded-xl bg-gradient-to-br from-primary to-rose-600 text-white depth-glow">
-            <.icon name="hero-cog-6-tooth" class="size-5" />
-          </div>
-          <div>
-            <h1 class="font-display text-xl font-extrabold text-base-content tracking-wide">
-              Account Settings
-            </h1>
-            <p class="text-xs text-base-content/60">Manage your email and security preferences</p>
-          </div>
-        </div>
+    <Layouts.app flash={@flash} current_scope={@current_scope} active={:settings}>
+      <div class="mx-auto w-full max-w-md">
+        <.page_header title="Account Settings" subtitle="Your email and password." />
 
-        <!-- Change Email Form Card -->
-        <div class="rounded-2xl glass depth-card p-6 rise-in border border-base-content/10 space-y-4">
-          <h3 class="font-display text-sm font-bold text-base-content flex items-center gap-2">
-            <.icon name="hero-envelope" class="size-4 text-primary" /> Email Address
-          </h3>
+        <section class="border-t border-rule py-6 space-y-4">
+          <h2 class="heading">Email address</h2>
           <.form
             for={@email_form}
             id="email_form"
@@ -43,23 +30,16 @@ defmodule KhenesWeb.UserLive.Settings do
               required
             />
             <.button
-              variant="primary"
               phx-disable-with="Changing..."
-              class="btn btn-primary font-bold text-xs depth-glow active:scale-95 transition-all"
+              class="btn btn-primary"
             >
               Change Email
             </.button>
           </.form>
-        </div>
+        </section>
 
-        <!-- Change Password Form Card -->
-        <div
-          class="rounded-2xl glass depth-card p-6 rise-in border border-base-content/10 space-y-4"
-          style="animation-delay: 60ms"
-        >
-          <h3 class="font-display text-sm font-bold text-base-content flex items-center gap-2">
-            <.icon name="hero-lock-closed" class="size-4 text-primary" /> Security & Password
-          </h3>
+        <section class="border-t border-rule py-6 space-y-4">
+          <h2 class="heading">Password</h2>
           <.form
             for={@password_form}
             id="password_form"
@@ -93,14 +73,13 @@ defmodule KhenesWeb.UserLive.Settings do
               spellcheck="false"
             />
             <.button
-              variant="primary"
               phx-disable-with="Saving..."
-              class="btn btn-primary font-bold text-xs depth-glow active:scale-95 transition-all"
+              class="btn btn-primary"
             >
               Save Password
             </.button>
           </.form>
-        </div>
+        </section>
       </div>
     </Layouts.app>
     """

@@ -1,120 +1,49 @@
 <Layouts.app flash={@flash} current_scope={@current_scope}>
-  <div class="mx-auto w-full max-w-xl text-center py-6 sm:py-10">
-    <!-- Main Brand Title -->
-    <div class="mb-4 rise-in flex justify-center" style="animation-delay: 40ms">
-      <.logo
-        size="size-16 sm:size-20 md:size-24"
-        text_size="text-3xl sm:text-4xl md:text-5xl"
-        direction={:vertical}
-      />
-    </div>
-    <p
-      class="mt-2 text-lg sm:text-xl font-bold bg-gradient-to-r from-red-500 via-rose-500 to-red-600 bg-clip-text text-transparent rise-in"
-      style="animation-delay: 120ms"
-    >
-      The Gathering Place
-    </p>
-    <p
-      class="mt-4 text-base sm:text-lg text-base-content/85 font-medium leading-relaxed rise-in max-w-lg mx-auto"
-      style="animation-delay: 160ms"
-    >
-      Broadcast live audio directly from your phone or desktop browser, share audio tidings, and cling to the voices that inspire you.
-    </p>
+  <div class="grid gap-12 lg:grid-cols-[1.2fr_1fr] lg:gap-16 lg:pt-8">
+    <section>
+      <p class="font-serif italic text-xl text-red">The gathering place</p>
+      <h1 class="mt-3 font-serif font-medium tracking-tight leading-[1.02] text-5xl sm:text-7xl">
+        Speak, and let your people hear it live.
+      </h1>
+      <p class="mt-6 max-w-md text-lg leading-relaxed text-ink-2">
+        Broadcast live audio from your phone or desktop browser, share audio tidings, and cling to
+        the voices that inspire you.
+      </p>
 
-    <!-- CTAs -->
-    <div
-      class="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5 rise-in"
-      style="animation-delay: 200ms"
-    >
-      <div :if={@current_scope} class="flex flex-col sm:flex-row w-full gap-3">
-        <.link
-          navigate={~p"/feed"}
-          class="btn btn-primary btn-lg flex-1 font-bold text-white shadow-xl depth-glow active:scale-95 transition-all"
-        >
-          <.icon name="hero-rectangle-stack" class="size-5" /> Open Feed
-        </.link>
-        <.link
-          navigate={~p"/gatherings/new"}
-          class="btn btn-outline btn-lg flex-1 text-base-content border-base-content/20 hover:bg-base-content/10 active:scale-95 transition-all"
-        >
-          <.icon name="hero-microphone" class="size-5 text-primary" /> Go Live
-        </.link>
+      <div class="mt-8 flex flex-wrap gap-3">
+        <%= if @current_scope do %>
+          <.link navigate={~p"/gatherings/new"} class="btn btn-primary btn-lg">
+            <.icon name="hero-microphone" class="size-5" /> Go live
+          </.link>
+          <.link navigate={~p"/feed"} class="btn btn-lg">Open feed</.link>
+        <% else %>
+          <.link navigate={~p"/users/register"} class="btn btn-primary btn-lg">Create account</.link>
+          <.link navigate={~p"/users/log-in"} class="btn btn-lg">Log in</.link>
+        <% end %>
       </div>
+    </section>
 
-      <div :if={!@current_scope} class="flex flex-col sm:flex-row w-full gap-3">
-        <.link
-          navigate={~p"/users/register"}
-          class="btn btn-primary btn-lg flex-1 font-bold text-white shadow-xl depth-glow active:scale-95 transition-all"
-        >
-          Create Account
-        </.link>
-        <.link
-          navigate={~p"/users/log-in"}
-          class="btn btn-outline btn-lg flex-1 text-base-content border-base-content/20 hover:bg-base-content/10 active:scale-95 transition-all"
-        >
-          Log In
-        </.link>
+    <section class="rows self-start">
+      <div class="py-6">
+        <h2 class="heading">Live Gatherings</h2>
+        <p class="mt-2 leading-relaxed text-ink-2">
+          Host an audio room straight from your browser. Built for mobile networks, with nothing to
+          download.
+        </p>
       </div>
-    </div>
-
-    <!-- Feature Cards Grid -->
-    <div class="mt-12 space-y-4 text-left">
-      <div
-        class="rounded-2xl bg-base-200/90 depth-card p-5 flex items-start gap-4 rise-in border border-base-content/10 hover:border-primary/40 transition-all duration-300"
-        style="animation-delay: 240ms"
-      >
-        <div class="flex items-center justify-center size-12 rounded-2xl bg-gradient-to-br from-primary to-rose-600 text-white shrink-0 depth-glow">
-          <.icon name="hero-microphone" class="size-6" />
-        </div>
-        <div>
-          <h3 class="font-display font-bold text-base text-base-content">Live Gatherings</h3>
-          <p class="mt-1 text-sm text-base-content/70 leading-relaxed">
-            Host real-time audio rooms straight from your browser. Ultra-optimized for mobile networks without requiring any application download.
-          </p>
-        </div>
+      <div class="py-6">
+        <h2 class="heading">Tidings and voice notes</h2>
+        <p class="mt-2 leading-relaxed text-ink-2">
+          Publish voice tidings, photo sets and thoughts to your profile, for your community to
+          return to any time.
+        </p>
       </div>
-
-      <div
-        class="rounded-2xl bg-base-200/90 depth-card p-5 flex items-start gap-4 rise-in border border-base-content/10 hover:border-primary/40 transition-all duration-300"
-        style="animation-delay: 280ms"
-      >
-        <div class="flex items-center justify-center size-12 rounded-2xl bg-gradient-to-br from-primary to-rose-600 text-white shrink-0 depth-glow">
-          <.icon name="hero-megaphone" class="size-6" />
-        </div>
-        <div>
-          <h3 class="font-display font-bold text-base text-base-content">
-            Tidings & Voice Notes
-          </h3>
-          <p class="mt-1 text-sm text-base-content/70 leading-relaxed">
-            Publish voice tidings, photo sets, and thoughts to your profile feed for your community to stream anytime.
-          </p>
-        </div>
+      <div class="py-6">
+        <h2 class="heading">Clings and notifications</h2>
+        <p class="mt-2 leading-relaxed text-ink-2">
+          Cling to hosts and friends and hear from us the moment they start broadcasting.
+        </p>
       </div>
-
-      <div
-        class="rounded-2xl bg-base-200/90 depth-card p-5 flex items-start gap-4 rise-in border border-base-content/10 hover:border-primary/40 transition-all duration-300"
-        style="animation-delay: 320ms"
-      >
-        <div class="flex items-center justify-center size-12 rounded-2xl bg-gradient-to-br from-primary to-rose-600 text-white shrink-0 depth-glow">
-          <.icon name="hero-user-group" class="size-6" />
-        </div>
-        <div>
-          <h3 class="font-display font-bold text-base text-base-content">
-            Clings & Notifications
-          </h3>
-          <p class="mt-1 text-sm text-base-content/70 leading-relaxed">
-            Cling to your favorite hosts and friends so you get live notification alerts the second they start broadcasting.
-          </p>
-        </div>
-      </div>
-    </div>
-
-    <!-- Footer Copyright -->
-    <div
-      class="mt-12 pt-6 border-t border-base-content/5 text-center text-xs text-base-content/40 rise-in"
-      style="animation-delay: 360ms"
-    >
-      &copy; {Date.utc_today().year} KHENES · Audio-First Social Infrastructure
-    </div>
+    </section>
   </div>
 </Layouts.app>

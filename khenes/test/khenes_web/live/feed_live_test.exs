@@ -47,7 +47,8 @@ defmodule KhenesWeb.FeedLiveTest do
     {:ok, _} = Social.cling(viewer.id, clinged.id)
     {:ok, post} = Posts.create_tiding(clinged.id, %{"body" => "react to me in the feed"})
 
-    heart_selector = "button.text-primary[phx-value-post_id='#{post.id}'][phx-value-kind='heart']"
+    heart_selector =
+      "button[aria-pressed='true'][phx-value-post_id='#{post.id}'][phx-value-kind='heart']"
 
     {:ok, lv, _html} = live(log_in_user(conn, viewer), ~p"/feed")
     refute has_element?(lv, heart_selector)
@@ -67,7 +68,7 @@ defmodule KhenesWeb.FeedLiveTest do
 
   test "renders public feed for anonymous visitors", %{conn: conn} do
     {:ok, _lv, html} = live(conn, ~p"/feed")
-    assert html =~ "Feed &amp; Tidings"
+    assert html =~ "Tidings, photos and recordings from your people."
   end
 
   test "opening the comment modal loads that post's comments", %{conn: conn} do

@@ -36,64 +36,38 @@ defmodule KhenesWeb.NotificationsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="max-w-2xl mx-auto space-y-4">
-        <div class="flex items-center gap-3 px-1">
-          <div class="flex items-center justify-center size-9 rounded-xl bg-primary/10 text-primary shrink-0">
-            <.icon name="hero-bell" class="size-5" />
-          </div>
-          <div>
-            <h1 class="font-display text-xl font-bold text-base-content tracking-wide">
-              Notifications
-            </h1>
-            <p class="text-xs text-base-content/50">
-              Clings, comments, reactions &amp; live Gatherings
-            </p>
-          </div>
-        </div>
+    <Layouts.app flash={@flash} current_scope={@current_scope} active={:alerts}>
+      <div class="mx-auto max-w-2xl">
+        <.page_header title="Notifications" subtitle="Clings, comments, reactions and live rooms." />
 
-        <div :if={@notifications != []} class="flex flex-col gap-2">
-          <.link
-            :for={n <- @notifications}
-            navigate={notification_target(n)}
-            class="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-base-content/[0.03] hover:bg-base-content/[0.07] border border-base-content/[0.04] transition-all duration-200 active:scale-[0.99] group"
-          >
+        <div :if={@notifications != []} class="rows">
+          <.link :for={n <- @notifications} navigate={notification_target(n)} class="row">
             <.avatar
               :if={n.actor}
               avatar_url={n.actor.profile.avatar_url}
               display_name={n.actor.profile.display_name}
               size="size-10"
             />
-            <div
+            <span
               :if={!n.actor}
-              class="flex items-center justify-center size-10 rounded-full bg-primary/10 text-primary shrink-0"
+              class="flex items-center justify-center size-10 rounded-full bg-sunken shrink-0"
             >
               <.icon name={notification_icon(n)} class="size-5" />
-            </div>
-
-            <div class="flex-1 min-w-0">
-              <p class="text-sm text-base-content/90 leading-snug">
-                <span :if={n.actor} class="font-bold text-base-content">
-                  {n.actor.profile.display_name}
-                </span>
+            </span>
+            <span class="flex-1 min-w-0">
+              <span class="block text-sm leading-snug">
+                <span :if={n.actor} class="row-title">{n.actor.profile.display_name}</span>
                 {notification_message(n)}
-              </p>
-              <p class="text-xs text-base-content/40 mt-0.5">{time_ago(n.inserted_at)}</p>
-            </div>
-
-            <div class="flex items-center justify-center size-8 rounded-xl bg-base-content/[0.04] text-primary shrink-0">
-              <.icon name={notification_icon(n)} class="size-4" />
-            </div>
+              </span>
+              <span class="meta">{time_ago(n.inserted_at)}</span>
+            </span>
+            <.icon name={notification_icon(n)} class="size-4 shrink-0 text-ink-3" />
           </.link>
         </div>
 
-        <div :if={@notifications == []} class="py-16 text-center text-base-content/40 space-y-1">
-          <.icon name="hero-bell-slash" class="size-8 text-base-content/20 mx-auto" />
-          <p class="text-sm font-medium">No notifications yet.</p>
-          <p class="text-xs max-w-xs mx-auto leading-relaxed">
-            Clings, comments, reactions, and live Gatherings from people you follow will show up here.
-          </p>
-        </div>
+        <.empty_state :if={@notifications == []} title="No notifications yet.">
+          Clings, comments, reactions and live Gatherings from people you follow will show up here.
+        </.empty_state>
       </div>
     </Layouts.app>
     """

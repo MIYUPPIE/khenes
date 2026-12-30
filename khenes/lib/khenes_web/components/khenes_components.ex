@@ -1,7 +1,8 @@
 defmodule KhenesWeb.KhenesComponents do
   @moduledoc """
-  Khenes-specific UI components — the domain look (stats, avatars, action
-  pills) as opposed to `CoreComponents`' framework-generic building blocks.
+  Khenes-specific UI components: page headings, avatars, post rows and cards,
+  comments, and the live-room panels. Framework-generic building blocks live
+  in `CoreComponents`; the CSS classes used here are in `assets/css/app.css`.
   """
   use Phoenix.Component
 
@@ -14,34 +15,64 @@ defmodule KhenesWeb.KhenesComponents do
 
   import KhenesWeb.CoreComponents, only: [icon: 1, modal: 1, show_modal: 2]
 
+  @doc "The heading block at the top of a page, with optional actions on the right."
+  attr :title, :string, required: true
+  attr :subtitle, :string, default: nil
+  slot :actions
+
+  def page_header(assigns) do
+    ~H"""
+    <div class="flex flex-wrap items-end justify-between gap-4 pb-6">
+      <div class="min-w-0">
+        <h1 class="title">{@title}</h1>
+        <p :if={@subtitle} class="mt-2 text-ink-2">{@subtitle}</p>
+      </div>
+      <div :if={@actions != []} class="flex gap-2">{render_slot(@actions)}</div>
+    </div>
+    """
+  end
+
+  attr :icon, :string, required: true
+  attr :label, :string, required: true
+  attr :rest, :global
+
+  def action_pill(assigns) do
+    ~H"""
+    <button type="button" class="btn btn-sm" {@rest}>
+      <.icon name={@icon} />
+      {@label}
+    </button>
+    """
+  end
+
+  @doc "What a list shows when it has nothing in it."
+  attr :title, :string, required: true
+  slot :inner_block
+  slot :actions
+
+  def empty_state(assigns) do
+    ~H"""
+    <div class="empty border-t border-rule">
+      <h2 class="heading">{@title}</h2>
+      <p :if={@inner_block != []}>{render_slot(@inner_block)}</p>
+      <div :if={@actions != []} class="mt-5 flex flex-wrap gap-2">{render_slot(@actions)}</div>
+    </div>
+    """
+  end
+
   attr :count, :integer, required: true
   attr :label, :string, required: true
   attr :navigate, :any, default: nil
 
   def stat(assigns) do
     ~H"""
-    <.link
-      :if={@navigate}
-      navigate={@navigate}
-      class="text-center rounded-2xl bg-base-content/[0.04] hover:bg-base-content/[0.07] py-3.5 px-3 border border-base-content/[0.06] transition-all duration-200 group active:scale-95"
-    >
-      <div class="font-display text-2xl font-extrabold text-base-content tracking-tight group-hover:text-primary transition-colors">
-        {@count}
-      </div>
-      <div class="text-[10px] font-bold text-base-content/50 tracking-wider uppercase mt-0.5">
-        {@label}
-      </div>
+    <.link :if={@navigate} navigate={@navigate} class="block py-3 group">
+      <span class="block font-serif text-2xl leading-none group-hover:text-red">{@count}</span>
+      <span class="meta">{@label}</span>
     </.link>
-    <div
-      :if={!@navigate}
-      class="text-center rounded-2xl bg-base-content/[0.04] hover:bg-base-content/[0.07] py-3.5 px-3 border border-base-content/[0.06] transition-all duration-200 group"
-    >
-      <div class="font-display text-2xl font-extrabold text-base-content tracking-tight group-hover:text-primary transition-colors">
-        {@count}
-      </div>
-      <div class="text-[10px] font-bold text-base-content/50 tracking-wider uppercase mt-0.5">
-        {@label}
-      </div>
+    <div :if={!@navigate} class="py-3">
+      <span class="block font-serif text-2xl leading-none">{@count}</span>
+      <span class="meta">{@label}</span>
     </div>
     """
   end
@@ -52,14 +83,11 @@ defmodule KhenesWeb.KhenesComponents do
 
   def avatar(assigns) do
     ~H"""
-    <div class={[
-      @size,
-      "rounded-full overflow-hidden shrink-0 ring-1 ring-base-content/10 group-hover:ring-primary/50 transition-all duration-200"
-    ]}>
+    <div class={[@size, "rounded-full overflow-hidden shrink-0 bg-sunken"]}>
       <img :if={@avatar_url} src={@avatar_url} alt={@display_name} class="w-full h-full object-cover" />
       <div
         :if={!@avatar_url}
-        class="w-full h-full flex items-center justify-center bg-base-300 text-base-content/70 font-bold text-sm tracking-wider"
+        class="w-full h-full flex items-center justify-center font-serif text-lg text-ink-2"
       >
         {initial(@display_name)}
       </div>
@@ -73,52 +101,21 @@ defmodule KhenesWeb.KhenesComponents do
 
   defp initial(_), do: "?"
 
-  attr :icon, :string, required: true
-  attr :label, :string, required: true
-  attr :rest, :global
-
-  def action_pill(assigns) do
-    ~H"""
-    <button
-      type="button"
-      class="flex flex-col items-center gap-1.5 rounded-2xl bg-base-content/[0.04] hover:bg-base-content/[0.08] active:scale-95 px-3 py-2.5 text-base-content
-             transition-all duration-200 border border-base-content/[0.05] group"
-      {@rest}
-    >
-      <.icon name={@icon} class="size-5 text-primary group-hover:scale-110 transition-transform" />
-      <span class="text-[11px] font-semibold leading-tight text-center tracking-wide text-base-content/90">{@label}</span>
-    </button>
-    """
-  end
-
   @doc """
-  A single compact feed/profile row: icon + title + muted meta.
+  A single compact profile row: icon + title + muted meta.
   """
   attr :post, :any, required: true
   attr :navigate, :any, required: true
 
   def post_row(assigns) do
     ~H"""
-    <.link
-      navigate={@navigate}
-      class="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-base-content/[0.03] hover:bg-base-content/[0.07] border border-base-content/[0.04]
-             transition-all duration-200 active:scale-[0.99] group"
-    >
-      <div class="flex items-center justify-center size-9 rounded-xl bg-primary/10 text-primary group-hover:bg-primary group-hover:text-white transition-colors shrink-0">
-        <.icon name={row_icon(@post.kind)} class="size-5" />
-      </div>
-      <div class="flex-1 min-w-0">
-        <p class="text-sm font-medium text-base-content/90 truncate group-hover:text-base-content transition-colors">
-          {row_title(@post)}
-        </p>
-        <p :if={row_meta(@post)} class="text-xs text-base-content/50 truncate">
-          {row_meta(@post)}
-        </p>
-      </div>
-      <.icon
-        name="hero-chevron-right"
-        class="size-4 text-base-content/30 group-hover:text-base-content/70 group-hover:translate-x-0.5 transition-all"
-      />
+    <.link navigate={@navigate} class="row">
+      <.icon name={row_icon(@post.kind)} class="size-5 shrink-0 text-ink-3" />
+      <span class="flex-1 min-w-0">
+        <span class="row-title block truncate">{row_title(@post)}</span>
+        <span :if={row_meta(@post)} class="meta block truncate">{row_meta(@post)}</span>
+      </span>
+      <span class="meta shrink-0">{time_ago(@post.inserted_at)}</span>
     </.link>
     """
   end
@@ -156,11 +153,9 @@ defmodule KhenesWeb.KhenesComponents do
   def format_duration(_), do: "0:00"
 
   @doc """
-  A rich feed card: author + relative time, per-kind content preview,
-  live heart/torch/comment toggles, and Instagram-style autoplay —
-  multi-image posts auto-advance like a story carousel and audio posts
-  auto-play/pause as they enter/leave the viewport (see the `.AutoplayCarousel`
-  and `.AutoplayAudio` colocated hooks below).
+  A feed entry: author and time, the post itself, then reactions. Multi-image
+  posts advance on their own and audio plays while on screen (see the
+  `.AutoplayCarousel` and `.AutoplayAudio` colocated hooks below).
   """
   attr :post, :any, required: true
   attr :navigate, :any, required: true
@@ -169,171 +164,143 @@ defmodule KhenesWeb.KhenesComponents do
 
   def feed_card(assigns) do
     ~H"""
-    <div class="rounded-2xl bg-base-200/60 hover:bg-base-200/90 border border-base-content/[0.06] transition-all duration-200 overflow-hidden">
-      <!-- Card Header -->
-      <.link navigate={@navigate} class="flex items-center gap-3 p-4 pb-3 group">
+    <article class="py-6 space-y-4">
+      <.link navigate={@navigate} class="flex items-center gap-3 group">
         <.avatar
           avatar_url={@post.user.profile.avatar_url}
           display_name={@post.user.profile.display_name}
           size="size-10"
         />
-        <div class="flex-1 min-w-0">
-          <p class="text-sm font-bold text-base-content group-hover:text-primary transition-colors truncate">
+        <span class="flex-1 min-w-0">
+          <span class="row-title block truncate group-hover:text-red">
             {@post.user.profile.display_name}
-          </p>
-          <p class="text-xs font-medium text-base-content/40">{time_ago(@post.inserted_at)}</p>
-        </div>
-        <span class="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-base-content/[0.05] text-base-content/70">
-          <.icon name={row_icon(@post.kind)} class="size-3.5 text-primary" />
-          {kind_label(@post.kind)}
+          </span>
+          <span class="meta">{kind_label(@post.kind)}, {time_ago(@post.inserted_at)}</span>
         </span>
       </.link>
 
-      <!-- Card Body Content -->
-      <div class="px-4 pb-4">
-        <!-- Tiding Text -->
-        <.link
-          :if={@post.kind == :tiding}
-          navigate={@navigate}
-          class="block text-sm leading-relaxed text-base-content/90 font-normal whitespace-pre-line line-clamp-5 bg-base-content/[0.02] p-3.5 rounded-xl border border-base-content/[0.04]"
-        >
-          {@post.body}
-        </.link>
+      <.link
+        :if={@post.kind == :tiding}
+        navigate={@navigate}
+        class="block font-serif text-xl leading-relaxed whitespace-pre-line line-clamp-6 break-words"
+        phx-no-format
+      >{@post.body}</.link>
 
-        <!-- Image Carousel — autoplays like an Instagram story when >1 photo -->
-        <div :if={@post.kind == :image_set}>
-          <div
-            :if={length(@post.media) > 1}
-            id={"carousel-#{@post.id}"}
-            phx-hook=".AutoplayCarousel"
-            phx-update="ignore"
-            class="relative rounded-xl overflow-hidden border border-base-content/[0.06] bg-black/20 select-none"
-          >
-            <.link navigate={@navigate} class="relative block aspect-square sm:aspect-video w-full">
-              <img
-                :for={{m, idx} <- Enum.with_index(@post.media)}
-                src={m.url}
-                class={[
-                  "carousel-slide absolute inset-0 w-full h-full object-cover transition-opacity duration-500",
-                  if(idx == 0, do: "opacity-100 z-10", else: "opacity-0")
-                ]}
-              />
-            </.link>
-            <button
-              type="button"
-              class="carousel-prev absolute inset-y-0 left-0 w-1/3 z-20 cursor-w-resize"
-              aria-label="Previous image"
-            />
-            <button
-              type="button"
-              class="carousel-next absolute inset-y-0 right-0 w-1/3 z-20 cursor-e-resize"
-              aria-label="Next image"
-            />
-            <span class="carousel-counter absolute top-2.5 right-2.5 z-20 text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/50 text-white backdrop-blur-sm pointer-events-none">
-              1/{length(@post.media)}
-            </span>
-            <div class="absolute bottom-2.5 inset-x-0 z-20 flex items-center justify-center gap-1.5 pointer-events-none">
-              <span
-                :for={{_m, idx} <- Enum.with_index(@post.media)}
-                class={[
-                  "carousel-dot size-1.5 rounded-full transition-colors duration-300",
-                  if(idx == 0, do: "bg-white", else: "bg-white/40")
-                ]}
-              />
-            </div>
-          </div>
-
-          <.link
-            :if={length(@post.media) == 1}
-            navigate={@navigate}
-            class="block rounded-xl overflow-hidden border border-base-content/[0.06]"
-          >
-            <img src={hd(@post.media).url} class="aspect-video sm:aspect-square w-full object-cover" />
-          </.link>
-
-          <.link
-            :if={@post.title not in [nil, ""]}
-            navigate={@navigate}
-            class="block mt-2.5 text-sm font-medium text-base-content/80"
-          >
-            {@post.title}
-          </.link>
-        </div>
-
-        <!-- Audio Recording Track Bar — auto-plays/pauses on scroll, like a Reel -->
+      <div :if={@post.kind == :image_set} class="space-y-3">
         <div
-          :if={@post.kind == :audio}
-          id={"audio-card-#{@post.id}"}
-          phx-hook=".AutoplayAudio"
+          :if={length(@post.media) > 1}
+          id={"carousel-#{@post.id}"}
+          phx-hook=".AutoplayCarousel"
           phx-update="ignore"
-          data-src={audio_url(@post)}
-          data-duration-ms={@post.duration_ms}
-          class="flex items-center gap-3.5 rounded-xl well p-3.5 border border-base-content/[0.06]"
+          class="relative rounded-lg overflow-hidden bg-sunken select-none"
         >
+          <.link navigate={@navigate} class="relative block aspect-square sm:aspect-video w-full">
+            <img
+              :for={{m, idx} <- Enum.with_index(@post.media)}
+              src={m.url}
+              class={[
+                "carousel-slide absolute inset-0 w-full h-full object-cover transition-opacity duration-500",
+                if(idx == 0, do: "opacity-100 z-10", else: "opacity-0")
+              ]}
+            />
+          </.link>
           <button
             type="button"
-            class="audio-toggle flex items-center justify-center size-10 rounded-full bg-primary text-white shrink-0 depth-glow hover:scale-105 transition-transform"
-            aria-label="Play/pause"
-          >
-            <.icon name="hero-play" class="audio-icon-play size-5 ml-0.5" />
-            <.icon name="hero-pause" class="audio-icon-pause size-5 hidden" />
-          </button>
-          <.link navigate={@navigate} class="flex-1 min-w-0">
-            <p class="text-sm font-bold text-base-content truncate">
-              {if @post.title not in [nil, ""], do: @post.title, else: "Untitled recording"}
-            </p>
-            <div class="flex items-center gap-2 mt-1.5">
-              <div class="audio-progress relative h-1.5 rounded-full bg-base-content/10 overflow-hidden flex-1">
-                <div
-                  class="audio-fill absolute inset-y-0 left-0 bg-primary rounded-full"
-                  style="width: 0%"
-                />
-              </div>
-              <span class="audio-time text-xs font-mono text-base-content/50 shrink-0 tabular-nums">
-                {format_duration(@post.duration_ms)}
-              </span>
-            </div>
-          </.link>
+            class="carousel-prev absolute inset-y-0 left-0 w-1/3 z-20 cursor-w-resize"
+            aria-label="Previous image"
+          />
+          <button
+            type="button"
+            class="carousel-next absolute inset-y-0 right-0 w-1/3 z-20 cursor-e-resize"
+            aria-label="Next image"
+          />
+          <span class="carousel-counter absolute top-2.5 right-2.5 z-20 text-xs font-semibold px-2 py-0.5 rounded bg-black/70 text-white pointer-events-none">
+            1/{length(@post.media)}
+          </span>
+          <div class="absolute bottom-2.5 inset-x-0 z-20 flex items-center justify-center gap-1.5 pointer-events-none">
+            <span
+              :for={{_m, idx} <- Enum.with_index(@post.media)}
+              class={[
+                "carousel-dot size-1.5 rounded-full",
+                if(idx == 0, do: "bg-white", else: "bg-white/40")
+              ]}
+            />
+          </div>
         </div>
+
+        <.link
+          :if={length(@post.media) == 1}
+          navigate={@navigate}
+          class="block rounded-lg overflow-hidden bg-sunken"
+        >
+          <img src={hd(@post.media).url} class="aspect-video w-full object-cover" />
+        </.link>
+
+        <.link :if={@post.title not in [nil, ""]} navigate={@navigate} class="block">
+          {@post.title}
+        </.link>
       </div>
 
-      <!-- Reaction Buttons Bar -->
-      <div class="flex items-center gap-3 px-4 py-2.5 bg-black/30 border-t border-base-content/[0.04]">
+      <div
+        :if={@post.kind == :audio}
+        id={"audio-card-#{@post.id}"}
+        phx-hook=".AutoplayAudio"
+        phx-update="ignore"
+        data-src={audio_url(@post)}
+        data-duration-ms={@post.duration_ms}
+        class="well flex items-center gap-3.5"
+      >
+        <button
+          type="button"
+          class="audio-toggle btn btn-primary btn-icon rounded-full shrink-0"
+          aria-label="Play or pause"
+        >
+          <.icon name="hero-play-solid" class="audio-icon-play size-4" />
+          <.icon name="hero-pause-solid" class="audio-icon-pause size-4 hidden" />
+        </button>
+        <.link navigate={@navigate} class="flex-1 min-w-0">
+          <span class="row-title block truncate">
+            {if @post.title not in [nil, ""], do: @post.title, else: "Untitled recording"}
+          </span>
+          <span class="flex items-center gap-3 mt-1.5">
+            <span class="audio-progress relative h-1 rounded-full bg-rule-strong overflow-hidden flex-1">
+              <span class="audio-fill absolute inset-y-0 left-0 bg-red" style="width: 0%" />
+            </span>
+            <span class="audio-time meta shrink-0 tabular-nums">
+              {format_duration(@post.duration_ms)}
+            </span>
+          </span>
+        </.link>
+      </div>
+
+      <div class="flex items-center gap-1 -ml-3">
         <button
           type="button"
           phx-click="toggle_reaction"
           phx-value-kind="heart"
           phx-value-post_id={@post.id}
-          class={[
-            "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wide transition-all active:scale-95",
-            @reactions.hearted? && "bg-primary/20 text-primary border border-primary/30",
-            !@reactions.hearted? &&
-              "bg-base-content/[0.04] text-base-content/60 hover:text-base-content hover:bg-base-content/[0.08]"
-          ]}
+          class="react"
+          aria-pressed={to_string(@reactions.hearted?)}
+          aria-label="Heart"
         >
-          <.icon name="hero-heart" class={["size-3.5", @reactions.hearted? && "fill-current"]} />
+          <.icon name={if @reactions.hearted?, do: "hero-heart-solid", else: "hero-heart"} />
           <span>{@reactions.heart_count}</span>
         </button>
-
         <button
           type="button"
           phx-click="toggle_reaction"
           phx-value-kind="torch"
           phx-value-post_id={@post.id}
-          class={[
-            "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wide transition-all active:scale-95",
-            @reactions.torched? && "bg-rose-500/20 text-rose-400 border border-rose-500/30",
-            !@reactions.torched? &&
-              "bg-base-content/[0.04] text-base-content/60 hover:text-base-content hover:bg-base-content/[0.08]"
-          ]}
+          class="react"
+          aria-pressed={to_string(@reactions.torched?)}
+          aria-label="Torch"
         >
-          <.icon name="hero-fire" class={["size-3.5", @reactions.torched? && "fill-current"]} />
+          <.icon name={if @reactions.torched?, do: "hero-fire-solid", else: "hero-fire"} />
           <span>{@reactions.torch_count}</span>
         </button>
-
         <.comment_button post_id={@post.id} count={@comment_count} />
       </div>
-    </div>
+    </article>
 
     <script :type={Phoenix.LiveView.ColocatedHook} name=".AutoplayCarousel">
       export default {
@@ -507,9 +474,7 @@ defmodule KhenesWeb.KhenesComponents do
     end
   end
 
-  @doc """
-  A circular, kind-colored post preview.
-  """
+  @doc "A round shortcut to one post, for the strip on a profile."
   attr :post, :any, required: true
   attr :navigate, :any, required: true
 
@@ -517,23 +482,24 @@ defmodule KhenesWeb.KhenesComponents do
     ~H"""
     <.link
       navigate={@navigate}
-      class="flex items-center justify-center size-12 rounded-full bg-gradient-to-tr from-primary to-rose-600 text-white shrink-0
-             transition-all duration-200 hover:scale-105 active:scale-95 shadow border border-white/20"
+      title={row_title(@post)}
+      aria-label={row_title(@post)}
+      class="flex items-center justify-center size-12 rounded-full border border-rule-strong bg-surface text-ink-2 shrink-0 hover:border-red hover:text-red"
     >
       <.icon name={row_icon(@post.kind)} class="size-5" />
     </.link>
     """
   end
 
-  @doc "The leading '+' circle in that same strip — starts a new post."
+  @doc "The leading '+' circle in that same strip: starts a new post."
   attr :rest, :global
 
   def new_post_circle(assigns) do
     ~H"""
     <button
       type="button"
-      class="flex items-center justify-center size-12 rounded-full border border-dashed border-primary/50 text-primary shrink-0
-             transition-all duration-200 hover:bg-primary/10 hover:border-primary active:scale-95"
+      aria-label="New tiding"
+      class="flex items-center justify-center size-12 rounded-full bg-red text-on-red shrink-0 cursor-pointer"
       {@rest}
     >
       <.icon name="hero-plus" class="size-5" />
@@ -542,10 +508,9 @@ defmodule KhenesWeb.KhenesComponents do
   end
 
   @doc """
-  The comment button + count shown on a feed card / post detail's reaction
-  bar. Fires `open_comments` on the server (to load that post's comments)
-  and shows the shared `#comment-modal` on the client in the same click,
-  so the modal opens instantly instead of waiting on a round-trip.
+  The comment button + count on a feed card / post detail. Fires
+  `open_comments` on the server and shows the shared `#comment-modal` on the
+  client in the same click, so the modal opens without a round-trip.
   """
   attr :post_id, :any, required: true
   attr :count, :integer, required: true
@@ -556,20 +521,19 @@ defmodule KhenesWeb.KhenesComponents do
       type="button"
       id={"comment-button-#{@post_id}"}
       phx-click={JS.push("open_comments", value: %{post_id: @post_id}) |> show_modal("comment-modal")}
-      class="flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wide transition-all active:scale-95
-             bg-base-content/[0.04] text-base-content/60 hover:text-base-content hover:bg-base-content/[0.08]"
+      class="react"
+      aria-label="Comments"
     >
-      <.icon name="hero-chat-bubble-left" class="size-3.5" />
+      <.icon name="hero-chat-bubble-left" />
       <span>{@count}</span>
     </button>
     """
   end
 
   @doc """
-  The single shared comment modal, driven by whichever post the viewer
-  most recently opened. One instance lives at the bottom of FeedLive and
-  PostLive.Show — `#comment-modal` is a stable DOM id so `show_modal/hide_modal`
-  JS commands can always find it, even before any post has been opened.
+  The single shared comment modal, driven by whichever post the viewer most
+  recently opened. `#comment-modal` is a stable DOM id so the show/hide JS
+  commands can always find it.
   """
   attr :post_id, :any, default: nil
   attr :comments, :list, default: []
@@ -579,31 +543,29 @@ defmodule KhenesWeb.KhenesComponents do
     ~H"""
     <.modal id="comment-modal" on_cancel={JS.push("close_comments")}>
       <div class="flex flex-col max-h-[75vh] sm:max-h-[70vh]">
-        <h3 class="font-display text-base font-bold text-base-content mb-4 flex items-center gap-2 pr-8">
-          <.icon name="hero-chat-bubble-left-right" class="size-4 text-primary" /> Comments
-        </h3>
+        <h3 class="heading pb-3 pr-8">Comments</h3>
 
-        <div id="comment-list" class="flex-1 overflow-y-auto space-y-3 pr-1 -mr-1 custom-scrollbar">
-          <div :for={comment <- @comments} class="flex items-start gap-2.5">
-            <.avatar
-              avatar_url={comment.user.profile.avatar_url}
-              display_name={comment.user.profile.display_name}
-              size="size-8"
-            />
-            <div class="flex-1 min-w-0 rounded-2xl well px-3.5 py-2.5 border border-base-content/[0.05]">
-              <div class="flex items-baseline gap-2">
-                <span class="text-xs font-bold text-base-content truncate">
-                  {comment.user.profile.display_name}
-                </span>
-                <span class="text-[10px] text-base-content/40 shrink-0">{time_ago(comment.inserted_at)}</span>
+        <div id="comment-list" class="flex-1 overflow-y-auto">
+          <div :if={@comments != []} class="rows">
+            <div :for={comment <- @comments} class="flex items-start gap-3 py-3">
+              <.avatar
+                avatar_url={comment.user.profile.avatar_url}
+                display_name={comment.user.profile.display_name}
+                size="size-8"
+              />
+              <div class="flex-1 min-w-0">
+                <p class="flex items-baseline gap-2">
+                  <span class="text-sm font-semibold truncate">
+                    {comment.user.profile.display_name}
+                  </span>
+                  <span class="meta shrink-0">{time_ago(comment.inserted_at)}</span>
+                </p>
+                <p class="text-sm leading-relaxed whitespace-pre-line break-words">{comment.body}</p>
               </div>
-              <p class="text-sm text-base-content/90 leading-relaxed whitespace-pre-line mt-0.5 break-words">
-                {comment.body}
-              </p>
             </div>
           </div>
 
-          <p :if={@comments == []} class="text-center text-xs text-base-content/40 py-10">
+          <p :if={@comments == []} class="meta border-t border-rule py-8">
             No comments yet. Be the first to say something.
           </p>
         </div>
@@ -613,31 +575,23 @@ defmodule KhenesWeb.KhenesComponents do
           id="comment-form"
           phx-submit="add_comment"
           phx-hook=".CommentForm"
-          class="flex items-center gap-2 pt-4 mt-3 border-t border-base-content/10"
+          class="flex items-center gap-2 pt-4"
         >
           <input type="hidden" name="post_id" value={@post_id} />
           <input
             type="text"
             name="body"
-            placeholder="Write a comment…"
+            placeholder="Write a comment"
+            aria-label="Write a comment"
             autocomplete="off"
             maxlength="2000"
             required
-            class="input input-sm flex-1 well border-base-content/10 focus:border-primary focus:ring-1 focus:ring-primary rounded-full text-sm"
+            class="field flex-1 min-w-0"
           />
-          <button
-            type="submit"
-            class="btn btn-sm btn-circle btn-primary active:scale-95 transition-all shrink-0"
-          >
-            <.icon name="hero-paper-airplane" class="size-4" />
-          </button>
+          <button type="submit" class="btn btn-primary">Post</button>
         </form>
 
-        <.link
-          :if={!@current_scope}
-          navigate={~p"/users/log-in"}
-          class="block text-center text-xs font-semibold text-primary py-4 mt-3 border-t border-base-content/10"
-        >
+        <.link :if={!@current_scope} navigate={~p"/users/log-in"} class="link pt-4 text-sm">
           Log in to join the conversation
         </.link>
       </div>
@@ -668,18 +622,13 @@ defmodule KhenesWeb.KhenesComponents do
 
   def effects_panel(assigns) do
     ~H"""
-    <div class="rounded-2xl bg-base-200/60 border border-base-content/[0.06] p-5 space-y-4">
-      <div class="flex items-center justify-between border-b border-base-content/[0.06] pb-3">
-        <div>
-          <h3 class="font-display text-base font-bold text-base-content">Live Audio Studio</h3>
-          <p class="text-xs text-base-content/50">
-            Gain, EQ, compression, reverb &amp; limiting — adjustable while you're live
-          </p>
-        </div>
-        <.icon name="hero-adjustments-horizontal" class="size-5 text-primary" />
+    <section class="panel space-y-5">
+      <div>
+        <h3 class="heading">Sound</h3>
+        <p class="meta">Gain, EQ, compression, reverb and limiting, adjustable while you're live.</p>
       </div>
 
-      <form id="effects-form" phx-change="update_effect" class="space-y-3">
+      <form id="effects-form" phx-change="update_effect" class="space-y-4">
         <.range_row
           label="Input Gain"
           name="input_gain_db"
@@ -692,7 +641,6 @@ defmodule KhenesWeb.KhenesComponents do
 
         <.effect_section
           title="Noise Gate"
-          icon="hero-speaker-x-mark"
           enabled_name="noise_gate[enabled]"
           enabled={@params.noise_gate.enabled}
         >
@@ -743,11 +691,8 @@ defmodule KhenesWeb.KhenesComponents do
           />
         </.effect_section>
 
-        <div class="rounded-xl bg-base-content/[0.03] border border-base-content/[0.05] p-4 space-y-3">
-          <div class="flex items-center gap-2">
-            <.icon name="hero-adjustments-vertical" class="size-4 text-primary" />
-            <span class="text-xs font-bold text-base-content/90">Equalizer</span>
-          </div>
+        <div class="space-y-4 border-t border-rule pt-4">
+          <h4 class="font-semibold text-sm">Equalizer</h4>
 
           <.eq_band
             title="High-pass (rumble cut)"
@@ -862,7 +807,6 @@ defmodule KhenesWeb.KhenesComponents do
 
         <.effect_section
           title="Compressor"
-          icon="hero-arrows-pointing-in"
           enabled_name="compressor[enabled]"
           enabled={@params.compressor.enabled}
         >
@@ -924,7 +868,6 @@ defmodule KhenesWeb.KhenesComponents do
 
         <.effect_section
           title="Reverb"
-          icon="hero-speaker-wave"
           enabled_name="reverb[enabled]"
           enabled={@params.reverb.enabled}
         >
@@ -959,7 +902,6 @@ defmodule KhenesWeb.KhenesComponents do
 
         <.effect_section
           title="Limiter"
-          icon="hero-shield-check"
           enabled_name="limiter[enabled]"
           enabled={@params.limiter.enabled}
         >
@@ -992,7 +934,7 @@ defmodule KhenesWeb.KhenesComponents do
           />
         </.effect_section>
       </form>
-    </div>
+    </section>
     """
   end
 
@@ -1006,11 +948,11 @@ defmodule KhenesWeb.KhenesComponents do
 
   defp range_row(assigns) do
     ~H"""
-    <div class="space-y-1">
-      <div class="flex items-center justify-between text-[11px]">
-        <span class="font-semibold text-base-content/70">{@label}</span>
-        <span class="font-mono text-primary">{format_range_value(@value)}{@unit}</span>
-      </div>
+    <label class="block">
+      <span class="flex items-center justify-between text-sm">
+        <span class="text-ink-2">{@label}</span>
+        <span class="tabular-nums">{format_range_value(@value)}{@unit}</span>
+      </span>
       <input
         type="range"
         name={@name}
@@ -1019,9 +961,9 @@ defmodule KhenesWeb.KhenesComponents do
         max={@max}
         step={@step}
         phx-debounce="150"
-        class="range range-primary range-xs w-full"
+        class="slider"
       />
-    </div>
+    </label>
     """
   end
 
@@ -1032,20 +974,21 @@ defmodule KhenesWeb.KhenesComponents do
   defp format_range_value(value), do: to_string(value)
 
   attr :title, :string, required: true
-  attr :icon, :string, required: true
   attr :enabled_name, :string, default: nil
   attr :enabled, :boolean, default: true
   slot :inner_block, required: true
 
   defp effect_section(assigns) do
     ~H"""
-    <div class="rounded-xl bg-base-content/[0.03] border border-base-content/[0.05] p-4 space-y-3">
+    <div class="space-y-3 border-t border-rule pt-4">
       <div class="flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <.icon name={@icon} class="size-4 text-primary" />
-          <span class="text-xs font-bold text-base-content/90">{@title}</span>
-        </div>
-        <.enabled_toggle :if={@enabled_name} name={@enabled_name} enabled={@enabled} />
+        <h4 class="font-semibold text-sm">{@title}</h4>
+        <.enabled_toggle
+          :if={@enabled_name}
+          name={@enabled_name}
+          enabled={@enabled}
+          label={@title}
+        />
       </div>
       <div class={["space-y-3", !@enabled && "opacity-40 pointer-events-none"]}>
         {render_slot(@inner_block)}
@@ -1062,12 +1005,12 @@ defmodule KhenesWeb.KhenesComponents do
 
   defp eq_band(assigns) do
     ~H"""
-    <div class={["space-y-2 pb-3", !@last? && "border-b border-base-content/[0.05]"]}>
+    <div class={["space-y-3", !@last? && "pb-3 border-b border-rule"]}>
       <div class="flex items-center justify-between">
-        <span class="text-[11px] font-bold uppercase tracking-wider text-base-content/50">{@title}</span>
-        <.enabled_toggle name={@enabled_name} enabled={@enabled} />
+        <span class="meta">{@title}</span>
+        <.enabled_toggle name={@enabled_name} enabled={@enabled} label={@title} />
       </div>
-      <div class={["space-y-2", !@enabled && "opacity-40 pointer-events-none"]}>
+      <div class={["space-y-3", !@enabled && "opacity-40 pointer-events-none"]}>
         {render_slot(@inner_block)}
       </div>
     </div>
@@ -1076,17 +1019,19 @@ defmodule KhenesWeb.KhenesComponents do
 
   attr :name, :string, required: true
   attr :enabled, :boolean, required: true
+  attr :label, :string, required: true
 
   defp enabled_toggle(assigns) do
     ~H"""
-    <label class="inline-flex items-center cursor-pointer">
+    <label class="inline-flex items-center">
       <input type="hidden" name={@name} value="false" />
       <input
         type="checkbox"
         name={@name}
         value="true"
         checked={@enabled}
-        class="toggle toggle-primary toggle-xs"
+        class="switch"
+        aria-label={"Enable #{@label}"}
       />
     </label>
     """
@@ -1106,44 +1051,32 @@ defmodule KhenesWeb.KhenesComponents do
 
   def chat_panel(assigns) do
     ~H"""
-    <div class="rounded-2xl bg-base-200/60 border border-base-content/[0.06] p-5 space-y-3">
-      <div class="flex items-center justify-between text-xs font-bold text-base-content/80 pb-1">
-        <span class="flex items-center gap-1.5">
-          <.icon name="hero-chat-bubble-left-right" class="size-4 text-primary" /> Live Chat
-        </span>
-        <span class="text-[10px] text-base-content/40">Ephemeral Room Chat</span>
+    <section class="panel space-y-3">
+      <div>
+        <h3 class="heading">Room chat</h3>
+        <p class="meta">Messages are not saved.</p>
       </div>
 
-      <div
-        id="chat-messages"
-        class="h-52 overflow-y-auto rounded-xl well p-3.5 space-y-2 border border-base-content/[0.04] flex flex-col-reverse custom-scrollbar"
-      >
-        <div
-          :for={message <- @messages}
-          class="text-xs leading-relaxed bg-base-content/[0.02] p-2 rounded-lg border border-base-content/[0.03]"
-        >
-          <span class="font-bold text-primary mr-1.5">{message.display_name}:</span>
-          <span class="text-base-content/90">{message.body}</span>
+      <div id="chat-messages" class="well h-60 overflow-y-auto flex flex-col-reverse gap-2">
+        <div :for={message <- @messages} class="text-sm leading-relaxed break-words">
+          <span class="font-semibold mr-1.5">{message.display_name}</span>{message.body}
         </div>
+        <p :if={@messages == []} class="meta m-auto">Nothing said yet.</p>
       </div>
 
-      <form phx-submit="send_chat" class="flex items-center gap-2 pt-1">
+      <form phx-submit="send_chat" class="flex items-center gap-2">
         <input
           type="text"
           name="body"
           value={@draft}
-          placeholder="Say something to the room..."
+          placeholder="Say something to the room"
+          aria-label="Say something to the room"
           autocomplete="off"
-          class="input input-sm flex-1 well border-base-content/10 text-base-content placeholder:text-base-content/30 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl text-xs h-10"
+          class="field flex-1 min-w-0"
         />
-        <button
-          type="submit"
-          class="btn btn-sm btn-primary font-bold text-xs active:scale-95 transition-all h-10 px-4"
-        >
-          Send
-        </button>
+        <button type="submit" class="btn">Send</button>
       </form>
-    </div>
+    </section>
     """
   end
 
@@ -1171,45 +1104,24 @@ defmodule KhenesWeb.KhenesComponents do
 
   def transcript_panel(assigns) do
     ~H"""
-    <div class="rounded-2xl bg-base-200/60 border border-base-content/[0.06] p-5 space-y-3">
-      <div class="flex items-center justify-between text-xs font-bold text-base-content/80 pb-1">
-        <span class="flex items-center gap-1.5">
-          <.icon name="hero-document-text" class="size-4 text-primary" /> Captions
-        </span>
-        <div class="flex items-center gap-2">
-          <span
-            :if={@finalized}
-            class="text-[10px] font-bold text-emerald-400 bg-emerald-400/10 px-2 py-0.5 rounded-full border border-emerald-400/20"
-          >
-            Final Transcript
-          </span>
-          <span :if={!@finalized and @segments != []} class="text-[10px] text-base-content/40">
-            Live &amp; provisional
-          </span>
-          <label :if={@show_toggle} class="inline-flex items-center gap-1.5 cursor-pointer">
-            <span class="text-[10px] text-base-content/50">Live captions</span>
-            <input
-              type="checkbox"
-              checked={@enabled}
-              phx-click="toggle_captions"
-              class="toggle toggle-primary toggle-xs"
-            />
-          </label>
+    <section class="panel space-y-3">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <h3 class="heading">Captions</h3>
+          <p :if={@finalized} class="text-sm font-semibold text-ok">Final Transcript</p>
+          <p :if={!@finalized and @segments != []} class="meta">Live and provisional</p>
         </div>
+        <label :if={@show_toggle} class="inline-flex items-center gap-2 cursor-pointer">
+          <span class="meta">Live captions</span>
+          <input type="checkbox" checked={@enabled} phx-click="toggle_captions" class="switch" />
+        </label>
       </div>
 
-      <div
-        id="transcript-segments"
-        class="h-40 overflow-y-auto rounded-xl well p-3.5 space-y-2 border border-base-content/[0.04] flex flex-col-reverse custom-scrollbar"
-      >
-        <div
-          :for={segment <- @segments}
-          class="text-xs leading-relaxed bg-base-content/[0.02] p-2 rounded-lg border border-base-content/[0.03]"
-        >
-          <span class="font-mono text-base-content/30 mr-1.5">{format_duration(segment.start_ms)}</span>
-          <span class="text-base-content/90">{segment.text}</span>
+      <div id="transcript-segments" class="well h-48 overflow-y-auto flex flex-col-reverse gap-2">
+        <div :for={segment <- @segments} class="text-sm leading-relaxed">
+          <span class="meta tabular-nums mr-2">{format_duration(segment.start_ms)}</span>{segment.text}
         </div>
-        <p :if={@segments == []} class="text-xs text-base-content/40 text-center py-6">
+        <p :if={@segments == []} class="meta m-auto text-center">
           Captions will appear here once someone starts talking.
         </p>
       </div>
@@ -1217,12 +1129,12 @@ defmodule KhenesWeb.KhenesComponents do
       <.link
         :if={@segments != []}
         href={~p"/gatherings/#{@gathering_id}/transcript.srt"}
-        class="inline-flex items-center gap-1.5 text-[11px] font-bold text-primary hover:underline"
+        class="link inline-flex items-center gap-1.5 text-sm"
       >
-        <.icon name="hero-arrow-down-tray" class="size-3.5" />
+        <.icon name="hero-arrow-down-tray" />
         Download {if @finalized, do: "transcript", else: "captions so far"} (.srt)
       </.link>
-    </div>
+    </section>
     """
   end
 end

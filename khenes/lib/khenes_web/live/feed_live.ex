@@ -109,70 +109,65 @@ defmodule KhenesWeb.FeedLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <!-- Header -->
-      <div class="flex items-center justify-between px-2 pt-2 pb-5">
-        <div class="flex items-center gap-3">
-          <div class="flex items-center justify-center size-9 rounded-xl bg-primary/10 text-primary">
-            <.icon name="hero-rectangle-stack" class="size-5" />
-          </div>
-          <div>
-            <h1 class="font-display text-xl font-bold text-base-content tracking-wide">
-              Feed & Tidings
-            </h1>
-            <p class="text-xs text-base-content/50">Live updates from your community</p>
-          </div>
-        </div>
+    <Layouts.app flash={@flash} current_scope={@current_scope} active={:feed}>
+      <div class="mx-auto max-w-2xl">
+        <.page_header title="Feed" subtitle="Tidings, photos and recordings from your people.">
+          <:actions>
+            <.link
+              navigate={
+                if @current_scope, do: ~p"/profile/#{@current_scope.user.id}", else: ~p"/users/log-in"
+              }
+              class="btn btn-sm"
+            >
+              <.icon name="hero-pencil-square" /> Share tiding
+            </.link>
+          </:actions>
+        </.page_header>
 
-        <.link
-          navigate={
-            if @current_scope, do: ~p"/profile/#{@current_scope.user.id}", else: ~p"/users/log-in"
-          }
-          class="btn btn-ghost btn-xs text-xs font-semibold text-primary hover:bg-primary/10 rounded-lg"
-        >
-          <.icon name="hero-plus-circle" class="size-4" /> Share Tiding
-        </.link>
-      </div>
-
-      <!-- Live Broadcast Alert Banners -->
-      <div :if={@live_now != []} class="px-2 pb-5 space-y-3">
-        <.link
-          :for={banner <- @live_now}
-          navigate={~p"/gatherings/#{banner.id}"}
-          class="flex items-center gap-3.5 rounded-2xl bg-gradient-to-r from-primary to-rose-700 px-4 py-3.5 text-white
-                 transition-all duration-200 hover:opacity-95 active:scale-95 shadow border border-white/10"
-        >
-          <div class="relative flex items-center justify-center size-8 rounded-full bg-white/20 shrink-0">
-            <.icon name="hero-signal" class="size-4 text-white motion-safe:animate-pulse" />
-          </div>
-          <div class="flex-1 min-w-0">
-            <span class="inline-flex items-center gap-1.5 text-[10px] font-extrabold tracking-wider uppercase bg-black/30 px-2 py-0.5 rounded-full text-white/90 mb-0.5">
-              <span class="size-1.5 rounded-full bg-white motion-safe:animate-ping"></span>
-              Live Broadcast
+        <div :if={@live_now != []} class="space-y-2 pb-6">
+          <.link
+            :for={banner <- @live_now}
+            navigate={~p"/gatherings/#{banner.id}"}
+            class="note note-alert flex items-center gap-4"
+          >
+            <span class="flex-1 min-w-0">
+              <span class="live">Live</span>
+              <span class="block font-semibold truncate">
+                {banner.broadcaster_name} is live now: {banner.title}
+              </span>
             </span>
-            <p class="text-sm font-bold truncate">
-              {banner.broadcaster_name} is live now — {banner.title}
-            </p>
-          </div>
-          <span class="btn btn-sm bg-white text-primary border-none font-bold text-xs hover:bg-white/90 shrink-0 shadow">
-            Join Room
-          </span>
-        </.link>
-      </div>
-
-      <!-- Feed Cards Stream -->
-      <div id="feed" phx-update="stream" class="flex flex-col gap-3 px-2">
-        <div :for={{dom_id, post} <- @streams.posts} id={dom_id}>
-          <.feed_card
-            post={post}
-            navigate={~p"/posts/#{post.id}"}
-            reactions={
-              @reactions[post.id] ||
-                %{heart_count: 0, torch_count: 0, hearted?: false, torched?: false}
-            }
-            comment_count={@comment_counts[post.id] || 0}
-          />
+            <span class="btn btn-primary btn-sm shrink-0">Join room</span>
+          </.link>
         </div>
+
+        <div :if={!@empty_feed?} class="border-t border-rule"></div>
+        <div id="feed" phx-update="stream">
+          <div :for={{dom_id, post} <- @streams.posts} id={dom_id} class="border-b border-rule">
+            <.feed_card
+              post={post}
+              navigate={~p"/posts/#{post.id}"}
+              reactions={
+                @reactions[post.id] ||
+                  %{heart_count: 0, torch_count: 0, hearted?: false, torched?: false}
+              }
+              comment_count={@comment_counts[post.id] || 0}
+            />
+          </div>
+        </div>
+
+        <.empty_state :if={@empty_feed?} title="Your feed is quiet for now.">
+          Cling to people to see their tidings, photos and Gatherings here as they happen.
+          <:actions>
+            <.link
+              navigate={
+                if @current_scope, do: ~p"/profile/#{@current_scope.user.id}", else: ~p"/users/log-in"
+              }
+              class="btn btn-primary"
+            >
+              Share a tiding while you wait
+            </.link>
+          </:actions>
+        </.empty_state>
       </div>
 
       <.comment_modal
@@ -180,29 +175,6 @@ defmodule KhenesWeb.FeedLive do
         comments={(@comment_modal && @comment_modal.comments) || []}
         current_scope={@current_scope}
       />
-
-      <!-- Empty Feed State -->
-      <div :if={@empty_feed?} class="flex flex-col items-center gap-4 px-4 py-16 text-center">
-        <div class="relative flex items-center justify-center size-16 rounded-2xl bg-base-content/[0.04] text-primary border border-base-content/[0.06]">
-          <.icon name="hero-user-group" class="size-8" />
-        </div>
-        <div class="space-y-1">
-          <h3 class="font-display text-base font-bold text-base-content">
-            Your feed is quiet — for now.
-          </h3>
-          <p class="text-xs text-base-content/50 max-w-xs leading-relaxed">
-            Cling to people to see their Tidings, photos, and Gatherings here as they happen.
-          </p>
-        </div>
-        <.link
-          navigate={
-            if @current_scope, do: ~p"/profile/#{@current_scope.user.id}", else: ~p"/users/log-in"
-          }
-          class="btn btn-primary btn-sm font-bold text-xs active:scale-95 transition-all mt-2 rounded-full px-5"
-        >
-          <.icon name="hero-pencil-square" class="size-4" /> Share a Tiding while you wait
-        </.link>
-      </div>
     </Layouts.app>
     """
   end

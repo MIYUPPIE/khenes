@@ -24,6 +24,9 @@ config :khenes, KhenesWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
 if config_env() == :dev do
+  # Set RTMP_PORT (with PORT) to run a second dev server beside the first.
+  config :khenes, :rtmp_port, String.to_integer(System.get_env("RTMP_PORT", "1935"))
+
   # Reload browser tabs when matching files change.
   config :khenes, KhenesWeb.Endpoint,
     live_reload: [

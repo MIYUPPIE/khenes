@@ -134,7 +134,7 @@ defmodule KhenesWeb.UserSessionControllerTest do
       assert redirected_to(conn) == ~p"/users/settings"
 
       assert Phoenix.Flash.get(conn.assigns.flash, :info) ==
-               "You're in — set a new password below."
+               "You're in. Set a new password below."
     end
 
     test "ignores a return_to value that isn't allowlisted (no open redirect)", %{

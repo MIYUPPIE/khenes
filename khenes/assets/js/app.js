@@ -26,7 +26,6 @@ import {hooks as colocatedHooks} from "phoenix-colocated/khenes"
 import topbar from "../vendor/topbar"
 import {HlsPlayer} from "./hooks/hls_player"
 import {BrowserBroadcast} from "./hooks/browser_broadcast"
-import {Tilt} from "./hooks/tilt"
 import {CopyToClipboard} from "./hooks/copy_to_clipboard"
 import {ElapsedTimer} from "./hooks/elapsed_timer"
 
@@ -34,11 +33,11 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, HlsPlayer, BrowserBroadcast, Tilt, CopyToClipboard, ElapsedTimer},
+  hooks: {...colocatedHooks, HlsPlayer, BrowserBroadcast, CopyToClipboard, ElapsedTimer},
 })
 
 // Show progress bar on live navigation and form submits
-topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
+topbar.config({barColors: {0: "#9b0f0f"}, shadowBlur: 0})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
@@ -52,7 +51,7 @@ function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme)
   localStorage.setItem("theme", theme)
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute("content", theme === "khenes-light" ? "#ffffff" : "#0b0b0e")
+  if (meta) meta.setAttribute("content", theme === "khenes-light" ? "#fbfaf8" : "#121110")
 }
 document.addEventListener("click", e => {
   const toggle = e.target.closest("[data-theme-toggle]")

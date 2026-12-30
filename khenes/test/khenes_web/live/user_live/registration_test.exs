@@ -8,7 +8,7 @@ defmodule KhenesWeb.UserLive.RegistrationTest do
     test "renders registration page", %{conn: conn} do
       {:ok, _lv, html} = live(conn, ~p"/users/register")
 
-      assert html =~ "KHENES"
+      assert html =~ "Khenes"
       assert html =~ "Sign Up"
       assert html =~ "Log in"
     end

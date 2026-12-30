@@ -5,7 +5,8 @@ config :khenes, Khenes.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
-  database: "khenes_dev",
+  # DEV_DB points the dev server at a throwaway database, for demos and screenshots.
+  database: System.get_env("DEV_DB", "khenes_dev"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10

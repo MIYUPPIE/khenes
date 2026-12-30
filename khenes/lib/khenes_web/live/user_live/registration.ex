@@ -4,25 +4,17 @@ defmodule KhenesWeb.UserLive.Registration do
   alias Khenes.Accounts
   alias Khenes.Accounts.User
 
-  @input_class "w-full input border border-base-content/10 bg-base-100/80 text-base-content placeholder:text-base-content/40 h-12 text-sm rounded-xl focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-
   @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="mx-auto w-full max-w-sm py-4">
-        <.auth_logo />
+      <div class="mx-auto w-full max-w-sm">
+        <.page_header
+          title="Sign Up"
+          subtitle="We'll email you a link to confirm your account. No password needed yet."
+        />
 
-        <div
-          id="registration-card"
-          phx-hook="Tilt"
-          class="tilt glass depth-card rounded-2xl p-6 rise-in border border-base-content/10"
-          style="animation-delay: 80ms"
-        >
-          <p class="mb-4 text-center text-xs text-base-content/70 leading-relaxed">
-            We'll email you a link to confirm your account — no password needed yet.
-          </p>
-
+        <div class="border-t border-rule pt-6">
           <.form
             for={@form}
             id="registration_form"
@@ -37,22 +29,21 @@ defmodule KhenesWeb.UserLive.Registration do
               autocomplete="username"
               spellcheck="false"
               required
-              class={@input_class}
               phx-mounted={JS.focus()}
             />
 
             <.button
               phx-disable-with="Creating account..."
-              class="btn btn-primary w-full h-12 text-sm font-bold text-white depth-glow active:scale-[0.97] transition-all"
+              class="btn btn-primary btn-lg w-full"
             >
               Create Account
             </.button>
           </.form>
 
-          <div class="mt-6 text-center text-xs">
+          <div class="mt-6 pt-5 border-t border-rule">
             <.link
               navigate={~p"/users/log-in"}
-              class="font-bold text-base-content hover:text-primary transition-colors"
+              class="link text-sm"
             >
               Already have an account? Log in
             </.link>
@@ -72,8 +63,7 @@ defmodule KhenesWeb.UserLive.Registration do
   def mount(_params, _session, socket) do
     changeset = Accounts.change_user_email(%User{}, %{}, validate_unique: false)
 
-    {:ok, socket |> assign(:input_class, @input_class) |> assign_form(changeset),
-     temporary_assigns: [form: nil]}
+    {:ok, assign_form(socket, changeset), temporary_assigns: [form: nil]}
   end
 
   @impl true

@@ -224,117 +224,83 @@ defmodule KhenesWeb.GatheringLive.New do
 
   def handle_info(_msg, socket), do: {:noreply, socket}
 
+  # ── Render ────────────────────────────────────────────────────────────
+
+  # Source tabs are toggled on the client with JS commands, which LiveView
+  # keeps applied across patches, so a listener joining mid-broadcast never
+  # flips the broadcaster back to the other tab.
+  defp show_source(which) do
+    other = if which == :device, do: :encoder, else: :device
+
+    JS.show(to: "#source-#{which}")
+    |> JS.hide(to: "#source-#{other}")
+    |> JS.set_attribute({"aria-selected", "true"}, to: "#tab-#{which}")
+    |> JS.set_attribute({"aria-selected", "false"}, to: "#tab-#{other}")
+  end
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+
+  defp copy_field(assigns) do
+    ~H"""
+    <div>
+      <p class="label">{@label}</p>
+      <div
+        id={@id}
+        phx-hook="CopyToClipboard"
+        phx-update="ignore"
+        class="well flex items-center gap-3 cursor-pointer"
+        title={"Copy #{String.downcase(@label)}"}
+      >
+        <code data-role="ingest-url" class="flex-1 min-w-0 text-xs break-all">{@value}</code>
+        <span data-role="idle" class="shrink-0 text-ink-3">
+          <.icon name="hero-clipboard-document" class="size-4" />
+        </span>
+        <span data-role="copied" class="hidden shrink-0 text-ok">
+          <.icon name="hero-check" class="size-4" />
+        </span>
+      </div>
+    </div>
+    """
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="max-w-xl mx-auto py-2 font-sans">
-        <!-- Title Header -->
-        <div class="flex items-center gap-3 mb-5">
-          <div class="flex items-center justify-center size-9 rounded-xl bg-primary/10 text-primary">
-            <.icon name="hero-microphone" class="size-5" />
-          </div>
-          <div>
-            <h1 class="font-display text-xl font-bold text-base-content tracking-wide">
-              Broadcast Studio
-            </h1>
-            <p class="text-xs text-base-content/50">Configure &amp; launch your live audio room</p>
-          </div>
-        </div>
-
-        <!-- Initial Setup Form Card -->
-        <form
+    <Layouts.app flash={@flash} current_scope={@current_scope} active={:studio}>
+      <div class="mx-auto max-w-2xl">
+        <.page_header
           :if={!@gathering}
-          class="rounded-2xl bg-base-200/60 border border-base-content/[0.06] p-6 space-y-4"
-          phx-submit="create"
-        >
-          <div class="border-b border-base-content/[0.06] pb-3">
-            <h3 class="font-display text-base font-bold text-base-content">Create New Broadcast</h3>
-            <p class="text-xs text-base-content/50 mt-0.5">
-              Give your live audio gathering a title to generate ingest credentials
-            </p>
-          </div>
+          title="Go live"
+          subtitle="Name your Gathering, then choose how to send your audio."
+        />
 
-          <div class="space-y-1.5">
-            <label class="text-xs font-bold uppercase tracking-wider text-base-content/70">Gathering Title</label>
+        <form :if={!@gathering} class="border-t border-rule pt-6 space-y-4" phx-submit="create">
+          <label class="block">
+            <span class="label">Gathering title</span>
             <input
               type="text"
               name="gathering[title]"
-              placeholder="What topic are we gathering for today?"
-              class="input w-full well border-base-content/10 text-base-content placeholder:text-base-content/30 focus:border-primary focus:ring-1 focus:ring-primary h-11 text-sm rounded-xl"
+              placeholder="What are we gathering for today?"
+              class="field"
               required
             />
-          </div>
-
-          <button
-            type="submit"
-            class="btn btn-primary font-bold text-xs active:scale-95 transition-all w-full h-11 rounded-xl"
-          >
-            <.icon name="hero-sparkles" class="size-4" /> Initialize Gathering Studio
-          </button>
+          </label>
+          <button type="submit" class="btn btn-primary btn-lg w-full">Open the studio</button>
         </form>
 
-        <div :if={@gathering} class="space-y-4">
-          <!-- Studio Status Bar: title, live/waiting state, elapsed time,
-               listener count, and the two exit points (view as a listener,
-               end the Gathering) — everything a returning broadcaster
-               needs at a glance, first thing on the page. -->
-          <div class="rounded-2xl bg-base-200/60 border border-base-content/[0.06] p-5 space-y-3">
-            <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0">
-                <span
-                  :if={@live?}
-                  class="inline-flex items-center gap-1.5 px-2.5 py-0.5 mb-1.5 rounded-full bg-primary/10 text-primary border border-primary/20 text-[10px] font-extrabold tracking-wider uppercase"
-                >
-                  <span class="size-1.5 rounded-full bg-primary motion-safe:animate-ping"></span> Live
-                </span>
-                <span
-                  :if={!@live?}
-                  class="inline-flex items-center gap-1.5 px-2.5 py-0.5 mb-1.5 rounded-full bg-base-content/[0.06] text-base-content/50 border border-base-content/10 text-[10px] font-extrabold tracking-wider uppercase"
-                >
-                  <span class="loading loading-spinner loading-xs"></span> Waiting
-                </span>
-                <h2 class="font-display text-base font-bold text-base-content truncate">
-                  {@gathering.title}
-                </h2>
-                <p :if={@live?} class="text-xs font-bold text-primary mt-0.5">
-                  You're live — listeners can join now
-                </p>
-                <p :if={!@live?} class="text-xs text-base-content/50 mt-0.5 flex items-center gap-2">
-                  <span class="loading loading-spinner loading-xs text-primary"></span>
-                  Waiting for your broadcast to start…
-                </p>
-              </div>
+        <div :if={@gathering} class="space-y-6">
+          <header class="space-y-3 border-b border-rule pb-5">
+            <span :if={@live?} class="live">Live</span>
+            <span :if={!@live?} class="meta">Waiting for audio</span>
+            <h1 class="title">{@gathering.title}</h1>
+            <p :if={@live?} class="text-ink-2">You're live. Listeners can join now.</p>
+            <p :if={!@live?} class="text-ink-2">Waiting for your broadcast to start…</p>
 
-              <div class="flex items-center gap-2 shrink-0">
-                <a
-                  :if={@live?}
-                  href={~p"/gatherings/#{@gathering.id}"}
-                  target="_blank"
-                  class="btn btn-sm bg-black/80 text-white border-none hover:bg-black font-bold text-xs active:scale-95 transition-all shadow"
-                >
-                  <.icon name="hero-arrow-top-right-on-square" class="size-4" /> View as a listener
-                </a>
-                <button
-                  :if={!@gathering_ended?}
-                  type="button"
-                  phx-click="stop_broadcast"
-                  phx-disable-with="Ending…"
-                  data-confirm="End this Gathering now? Your OBS/encoder connection will be dropped and listeners disconnected."
-                  title="End Gathering"
-                  class="btn btn-sm btn-ghost text-error/60 hover:text-error hover:bg-error/10 font-bold text-xs active:scale-95 transition-all"
-                >
-                  <.icon name="hero-stop-circle" class="size-4" /> End Gathering
-                </button>
-              </div>
-            </div>
-
-            <div
-              :if={@live?}
-              class="flex items-center gap-4 pt-3 border-t border-base-content/[0.06] text-xs font-bold text-base-content/70"
-            >
+            <div :if={@live?} class="flex items-center gap-6 text-sm">
               <span class="flex items-center gap-1.5" title="Time live">
-                <.icon name="hero-clock" class="size-4 text-primary" />
+                <.icon name="hero-clock" class="size-4 text-ink-3" />
                 <span
                   id="elapsed-timer"
                   phx-hook="ElapsedTimer"
@@ -342,30 +308,64 @@ defmodule KhenesWeb.GatheringLive.New do
                   data-started-at={
                     @gathering.started_at && DateTime.to_unix(@gathering.started_at, :millisecond)
                   }
-                  class="font-mono"
+                  class="tabular-nums"
                 >
                   00:00
                 </span>
               </span>
               <span class="flex items-center gap-1.5" title="Currently listening">
-                <.icon name="hero-user-group" class="size-4 text-primary" />
+                <.icon name="hero-user-group" class="size-4 text-ink-3" />
                 {@listener_count} {if @listener_count == 1, do: "listener", else: "listeners"}
               </span>
             </div>
-          </div>
 
-          <!-- Go Live: two alternative paths, tabbed rather than stacked
-               so picking one doesn't mean scrolling past the other. -->
-          <div class="tabs tabs-lift">
-            <input
-              type="radio"
-              name="studio-go-live-tabs"
-              class="tab font-bold text-xs"
-              aria-label="This Device"
-              checked="checked"
-            />
-            <div class="tab-content bg-base-200/60 border-base-content/[0.06] rounded-b-2xl rounded-tr-2xl p-5">
-              <!-- Browser Broadcast Control Box -->
+            <div class="flex flex-wrap gap-2">
+              <a
+                :if={@live?}
+                href={~p"/gatherings/#{@gathering.id}"}
+                target="_blank"
+                class="btn btn-sm"
+              >
+                <.icon name="hero-arrow-top-right-on-square" /> View as a listener
+              </a>
+              <button
+                :if={!@gathering_ended?}
+                type="button"
+                phx-click="stop_broadcast"
+                phx-disable-with="Ending…"
+                data-confirm="End this Gathering now? Your OBS/encoder connection will be dropped and listeners disconnected."
+                class="btn btn-quiet btn-sm text-red!"
+              >
+                <.icon name="hero-stop-circle" /> End Gathering
+              </button>
+            </div>
+          </header>
+
+          <section class="panel">
+            <div class="tabs -mt-2 mb-5" role="tablist">
+              <button
+                type="button"
+                id="tab-device"
+                role="tab"
+                aria-selected="true"
+                class="tab"
+                phx-click={show_source(:device)}
+              >
+                This device
+              </button>
+              <button
+                type="button"
+                id="tab-encoder"
+                role="tab"
+                aria-selected="false"
+                class="tab"
+                phx-click={show_source(:encoder)}
+              >
+                External encoder
+              </button>
+            </div>
+
+            <div id="source-device" role="tabpanel">
               <div
                 id="browser-broadcast"
                 phx-hook="BrowserBroadcast"
@@ -374,197 +374,62 @@ defmodule KhenesWeb.GatheringLive.New do
                 data-token={@broadcast_token}
                 class="space-y-4"
               >
-                <div class="flex items-center justify-between">
-                  <div>
-                    <h3 class="font-display text-base font-bold text-base-content">
-                      Browser Microphone Studio
-                    </h3>
-                    <p class="text-xs text-base-content/50">
-                      Broadcast directly from this device's microphone
-                    </p>
-                  </div>
-                  <span class="px-2.5 py-1 rounded-full bg-base-content/[0.05] text-[10px] font-mono text-base-content/60 border border-base-content/[0.06]">
-                    WebRTC Ingest
+                <label class="block">
+                  <span class="label">Microphone</span>
+                  <select data-role="device-select" class="field"></select>
+                  <span class="meta block mt-1.5">
+                    You can switch microphones mid-broadcast without dropping the stream.
                   </span>
-                </div>
-
-                <div class="space-y-1.5">
-                  <label class="text-xs font-bold uppercase tracking-wider text-base-content/70">
-                    Audio Input Device
-                  </label>
-                  <select
-                    data-role="device-select"
-                    class="select w-full well border-base-content/10 text-base-content h-11 text-sm rounded-xl"
-                  ></select>
-                  <p class="text-[11px] text-base-content/40">
-                    Switch mics anytime — even mid-broadcast, without dropping the stream.
-                  </p>
-                </div>
+                </label>
 
                 <div data-role="idle" class="space-y-3">
-                  <button
-                    type="button"
-                    data-action="start"
-                    class="btn btn-primary btn-lg w-full font-bold text-white shadow active:scale-95 transition-all gap-2 rounded-xl"
-                  >
-                    <.icon name="hero-microphone" class="size-6" /> Go Live From This Device
+                  <button type="button" data-action="start" class="btn btn-primary btn-lg w-full">
+                    <.icon name="hero-microphone" class="size-5" /> Go live from this device
                   </button>
-                  <p
-                    data-role="unsupported"
-                    class="hidden text-xs text-warning bg-warning/10 p-2.5 rounded-lg border border-warning/20"
-                  >
-                    Your browser doesn't support WebRTC broadcasting — use the External Encoder tab instead.
+                  <p data-role="unsupported" class="hidden note note-alert">
+                    Your browser can't broadcast from the microphone. Use the external encoder tab.
                   </p>
                 </div>
 
                 <div
                   data-role="live"
-                  class="hidden flex items-center justify-between bg-primary/10 p-4 rounded-xl border border-primary/20"
+                  class="hidden note note-alert flex items-center justify-between gap-3"
                 >
-                  <div class="flex items-center gap-2.5 text-primary">
-                    <span class="inline-block size-3 rounded-full bg-primary motion-safe:animate-ping"></span>
-                    <span class="text-sm font-bold">Broadcasting from this device</span>
-                  </div>
-                  <button
-                    type="button"
-                    data-action="stop"
-                    class="btn btn-sm btn-error font-bold text-xs active:scale-95 transition-all"
-                  >
-                    Stop
-                  </button>
+                  <span class="live">Broadcasting from this device</span>
+                  <button type="button" data-action="stop" class="btn btn-primary btn-sm">Stop</button>
                 </div>
 
-                <p
-                  data-role="error"
-                  class="hidden text-xs text-error bg-error/10 p-2.5 rounded-lg border border-error/20"
-                >
-                </p>
+                <p data-role="error" class="hidden note note-alert"></p>
               </div>
             </div>
 
-            <input
-              type="radio"
-              name="studio-go-live-tabs"
-              class="tab font-bold text-xs"
-              aria-label="External Encoder"
-            />
-            <div class="tab-content bg-base-200/60 border-base-content/[0.06] rounded-b-2xl rounded-tr-2xl p-5">
-              <!-- OBS / RTMP -->
-              <div class="space-y-3">
-                <div class="flex items-center gap-2">
-                  <.icon name="hero-video-camera" class="size-4 text-primary" />
-                  <h3 class="font-display text-base font-bold text-base-content">
-                    Use External Encoder (OBS / Streamlabs RTMP)
-                  </h3>
-                </div>
-                <p class="text-xs text-base-content/60">
-                  OBS and Streamlabs ask for a <strong>Server</strong>
-                  and a <strong>Stream Key</strong>
-                  as two separate fields — paste each one into its matching field below. Do not paste the combined URL into the "Server" field alone, and leave "Stream Key" blank — that sends your key as part of the server address instead, which the server can't match and your connection will be rejected.
-                </p>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div class="space-y-1">
-                    <p class="text-[11px] font-bold text-base-content/70 uppercase tracking-wide">
-                      Server
-                    </p>
-                    <div
-                      id="server-url-copy"
-                      phx-hook="CopyToClipboard"
-                      phx-update="ignore"
-                      class="relative group cursor-pointer"
-                      title="Copy server URL"
-                    >
-                      <code
-                        data-role="ingest-url"
-                        class="block well p-3.5 pr-11 rounded-xl text-xs font-mono break-all text-primary border border-primary/20"
-                      >
-                        {Gatherings.server_url()}
-                      </code>
-                      <span
-                        data-role="idle"
-                        class="absolute top-2.5 right-2.5 flex items-center justify-center size-7 rounded-lg bg-base-content/[0.06] text-base-content/50 group-hover:text-primary group-hover:bg-primary/10 transition-colors"
-                      >
-                        <.icon name="hero-clipboard-document" class="size-4" />
-                      </span>
-                      <span
-                        data-role="copied"
-                        class="hidden absolute top-2.5 right-2.5 flex items-center justify-center size-7 rounded-lg bg-emerald-400/10 text-emerald-400"
-                      >
-                        <.icon name="hero-check" class="size-4" />
-                      </span>
-                    </div>
-                  </div>
-                  <div class="space-y-1">
-                    <p class="text-[11px] font-bold text-base-content/70 uppercase tracking-wide">
-                      Stream Key
-                    </p>
-                    <div
-                      id="stream-key-copy"
-                      phx-hook="CopyToClipboard"
-                      phx-update="ignore"
-                      class="relative group cursor-pointer"
-                      title="Copy stream key"
-                    >
-                      <code
-                        data-role="ingest-url"
-                        class="block well p-3.5 pr-11 rounded-xl text-xs font-mono break-all text-primary border border-primary/20"
-                      >
-                        {@gathering.stream_key}
-                      </code>
-                      <span
-                        data-role="idle"
-                        class="absolute top-2.5 right-2.5 flex items-center justify-center size-7 rounded-lg bg-base-content/[0.06] text-base-content/50 group-hover:text-primary group-hover:bg-primary/10 transition-colors"
-                      >
-                        <.icon name="hero-clipboard-document" class="size-4" />
-                      </span>
-                      <span
-                        data-role="copied"
-                        class="hidden absolute top-2.5 right-2.5 flex items-center justify-center size-7 rounded-lg bg-emerald-400/10 text-emerald-400"
-                      >
-                        <.icon name="hero-check" class="size-4" />
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <p class="text-xs text-base-content/60 pt-1">
-                  Encoders that only take a single field (ffmpeg, hardware mixers, Audio Hijack) can use this combined ingest URL instead:
-                </p>
-                <div
-                  id="ingest-url-copy"
-                  phx-hook="CopyToClipboard"
-                  phx-update="ignore"
-                  class="relative group cursor-pointer"
-                  title="Copy ingest URL"
-                >
-                  <code
-                    data-role="ingest-url"
-                    class="block well p-3.5 pr-11 rounded-xl text-xs font-mono break-all text-primary border border-primary/20"
-                  >
-                    {Gatherings.ingest_url(@gathering)}
-                  </code>
-                  <span
-                    data-role="idle"
-                    class="absolute top-2.5 right-2.5 flex items-center justify-center size-7 rounded-lg bg-base-content/[0.06] text-base-content/50 group-hover:text-primary group-hover:bg-primary/10 transition-colors"
-                  >
-                    <.icon name="hero-clipboard-document" class="size-4" />
-                  </span>
-                  <span
-                    data-role="copied"
-                    class="hidden absolute top-2.5 right-2.5 flex items-center justify-center size-7 rounded-lg bg-emerald-400/10 text-emerald-400"
-                  >
-                    <.icon name="hero-check" class="size-4" />
-                  </span>
-                </div>
-                <div class="p-3 rounded-xl bg-base-content/[0.03] border border-base-content/[0.04] space-y-1">
-                  <p class="text-[11px] font-bold text-base-content">Recommended Audio Bitrate:</p>
-                  <p class="text-[11px] text-base-content/50 leading-relaxed">
-                    Set audio bitrate to <strong class="text-primary">48–64 kbps AAC-HE</strong>
-                    for speech. This drastically minimizes data usage for mobile listeners without sacrificing voice clarity.
-                  </p>
-                </div>
-              </div>
+            <div id="source-encoder" role="tabpanel" style="display: none" class="space-y-4">
+              <p class="text-sm leading-relaxed text-ink-2">
+                OBS and Streamlabs ask for a <strong>Server</strong>
+                and a <strong>Stream Key</strong>
+                as two separate fields. Paste each into its own field. If you paste the combined URL
+                into "Server" and leave "Stream Key" blank, the connection will be rejected.
+              </p>
+
+              <.copy_field id="server-url-copy" label="Server" value={Gatherings.server_url()} />
+              <.copy_field id="stream-key-copy" label="Stream key" value={@gathering.stream_key} />
+
+              <p class="text-sm text-ink-2">
+                Encoders with a single field (ffmpeg, hardware mixers, Audio Hijack) can use the
+                combined address instead.
+              </p>
+              <.copy_field
+                id="ingest-url-copy"
+                label="Ingest URL"
+                value={Gatherings.ingest_url(@gathering)}
+              />
+
+              <p class="note">
+                For speech, set the audio bitrate to <strong>48–64 kbps AAC-HE</strong>. Your
+                listeners on mobile data will use far less, and voices stay clear.
+              </p>
             </div>
-          </div>
+          </section>
 
           <.effects_panel params={@effect_params} />
 

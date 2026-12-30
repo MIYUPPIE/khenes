@@ -53,27 +53,25 @@ defmodule KhenesWeb.GatheringLive.NewTest do
     html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
 
     assert has_element?(lv, "#browser-broadcast select[data-role='device-select']")
-    assert html =~ "Audio Input Device"
-    assert html =~ "even mid-broadcast, without dropping the stream"
+    assert html =~ "Microphone"
+    assert html =~ "mid-broadcast without dropping the stream"
   end
 
-  test "Go Live is a two-tab card — This Device and External Encoder both present in one card",
+  test "Go Live is a two-tab card: this device and external encoder, device first",
        %{conn: conn} do
     user = user_fixture()
     {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
 
     html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
 
-    assert has_element?(lv, ".tabs.tabs-lift")
-    assert has_element?(lv, "input.tab[aria-label='This Device'][checked]")
-    assert has_element?(lv, "input.tab[aria-label='External Encoder']")
+    assert has_element?(lv, "#tab-device[aria-selected='true']", "This device")
+    assert has_element?(lv, "#tab-encoder[aria-selected='false']", "External encoder")
 
-    # Both tabs' content render in the DOM regardless of which is active
-    # (pure-CSS radio tabs) — the browser-mic panel and the OBS fields
-    # both need to actually be there, not just their tab headers.
-    assert has_element?(lv, "#browser-broadcast")
-    assert html =~ "Browser Microphone Studio"
-    assert html =~ "Use External Encoder (OBS / Streamlabs RTMP)"
+    # Both panels render whichever tab is showing (switching is client-side),
+    # and the encoder one starts hidden.
+    assert has_element?(lv, "#source-device #browser-broadcast")
+    assert has_element?(lv, "#source-encoder[style='display: none'] #stream-key-copy")
+    assert html =~ "OBS and Streamlabs ask for a"
   end
 
   test "shows a live banner in place (with a new-tab listener link) instead of navigating away",
@@ -138,7 +136,7 @@ defmodule KhenesWeb.GatheringLive.NewTest do
 
       html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
 
-      assert html =~ "Live Audio Studio"
+      assert html =~ "adjustable while you&#39;re live"
       assert html =~ ~s(id="effects-form")
       assert html =~ "Noise Gate"
       assert html =~ "Equalizer"
@@ -239,7 +237,7 @@ defmodule KhenesWeb.GatheringLive.NewTest do
 
       html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
 
-      assert html =~ "Live Chat"
+      assert html =~ "Room chat"
       assert html =~ ~s(id="chat-messages")
     end
 
@@ -556,7 +554,7 @@ defmodule KhenesWeb.GatheringLive.NewTest do
 
       assert html =~ Gatherings.ingest_url(gathering)
       assert html =~ "Waiting for your broadcast to start"
-      refute html =~ "Initialize Gathering Studio"
+      refute html =~ "Open the studio"
 
       # Still exactly one Gathering — resuming must never mint a second
       # stream key alongside the one already handed to an encoder.
@@ -633,7 +631,7 @@ defmodule KhenesWeb.GatheringLive.NewTest do
 
       {:ok, _lv, html} = live(build_conn() |> log_in_user(user), ~p"/gatherings/new")
 
-      assert html =~ "Initialize Gathering Studio"
+      assert html =~ "Open the studio"
       refute html =~ Gatherings.ingest_url(gathering)
     end
 
@@ -649,7 +647,7 @@ defmodule KhenesWeb.GatheringLive.NewTest do
 
       {:ok, _lv, html} = live(build_conn() |> log_in_user(other_user), ~p"/gatherings/new")
 
-      assert html =~ "Initialize Gathering Studio"
+      assert html =~ "Open the studio"
       refute html =~ Gatherings.ingest_url(gathering)
     end
   end

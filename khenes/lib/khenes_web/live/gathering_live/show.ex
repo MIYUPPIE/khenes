@@ -156,7 +156,7 @@ defmodule KhenesWeb.GatheringLive.Show do
     {:noreply,
      socket
      |> assign(:recording, nil)
-     |> put_flash(:error, "Recording failed — please try again")}
+     |> put_flash(:error, "Recording failed. Please try again.")}
   end
 
   def handle_info({:gathering_live, _id}, socket) do
@@ -197,124 +197,64 @@ defmodule KhenesWeb.GatheringLive.Show do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="mx-auto max-w-xl space-y-4 py-2 font-sans">
-        <!-- Top Back Navigation -->
-        <div class="flex items-center justify-between">
-          <.link
-            navigate={~p"/gatherings"}
-            class="flex items-center gap-2 text-xs font-semibold text-base-content/60 hover:text-base-content transition-colors"
-          >
-            <.icon name="hero-arrow-left" class="size-4" /> Back to Live Rooms
-          </.link>
-          <span
-            :if={@gathering.status == :live}
-            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 text-primary border border-primary/20 text-xs font-extrabold tracking-wider uppercase"
-          >
-            <span class="size-2 rounded-full bg-primary motion-safe:animate-ping"></span>
-            Live Broadcast
-          </span>
-        </div>
+    <Layouts.app flash={@flash} current_scope={@current_scope} active={:live}>
+      <div class="mx-auto max-w-2xl space-y-6">
+        <.link navigate={~p"/gatherings"} class="link inline-flex items-center gap-1.5 text-sm">
+          <.icon name="hero-arrow-left" /> All live rooms
+        </.link>
 
-        <!-- Host Banner Card -->
-        <div class="flex items-center gap-4 rounded-2xl bg-base-200/60 border border-base-content/[0.06] p-5">
-          <div class="relative shrink-0">
+        <header class="space-y-3">
+          <span :if={@gathering.status == :live} class="live">Live broadcast</span>
+          <h1 class="title">{@gathering.title}</h1>
+          <div class="flex items-center gap-3">
             <.avatar
               avatar_url={@gathering.user.profile.avatar_url}
               display_name={@gathering.user.profile.display_name}
-              size="size-14"
+              size="size-10"
             />
-            <span
-              :if={@gathering.status == :live}
-              class="absolute -bottom-1 -right-1 flex items-center justify-center size-5 rounded-full bg-primary ring-2 ring-base-100 shadow-md"
-            >
-              <span class="size-2.5 rounded-full bg-white motion-safe:animate-ping"></span>
-            </span>
-          </div>
-
-          <div class="flex-1 min-w-0">
-            <h1 class="font-display text-lg font-bold text-base-content truncate">
-              {@gathering.title}
-            </h1>
-            <p class="text-xs font-medium text-base-content/50 truncate mt-0.5">
-              Host: {@gathering.user.profile.display_name}
+            <p class="flex-1 min-w-0">
+              <span class="block font-semibold truncate">{@gathering.user.profile.display_name}</span>
+              <span class="meta">{@listener_count} listening</span>
             </p>
           </div>
+        </header>
 
-          <div class="shrink-0 text-right">
-            <div class="flex items-center gap-1.5 text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-xl border border-primary/20">
-              <.icon name="hero-user-group" class="size-4" />
-              <span>{@listener_count} listening</span>
-            </div>
-          </div>
-        </div>
+        <div class="border-y border-rule py-5 space-y-4">
+          <audio
+            :if={@gathering.status == :live}
+            id="player"
+            phx-hook="HlsPlayer"
+            phx-update="ignore"
+            data-manifest={@manifest_url}
+            controls
+            autoplay
+            class="w-full h-11"
+          />
+          <p :if={@gathering.status != :live} class="text-ink-2">
+            This Gathering isn't live right now.
+          </p>
 
-        <!-- Audio Player Stage -->
-        <div class="rounded-2xl bg-base-200/60 border border-base-content/[0.06] p-5 space-y-4">
-          <div class="flex items-center justify-between text-xs font-bold text-base-content/70">
-            <span>Audio Stream Deck</span>
-            <span :if={@gathering.status == :live} class="text-emerald-400 flex items-center gap-1.5">
-              <span class="size-2 rounded-full bg-emerald-400 motion-safe:animate-pulse"></span>
-              Streaming Ready
-            </span>
-          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <%= if @recording do %>
+              <button phx-click="stop_recording" class="btn btn-primary btn-sm">
+                <.icon name="hero-stop-solid" /> Stop &amp; download
+              </button>
+              <span class="live tabular-nums">
+                Recording, {recording_elapsed_s(@recording, @head_sequence)}s
+              </span>
+            <% else %>
+              <button phx-click="record" class="btn btn-sm">
+                <span class="size-2 rounded-full bg-red"></span> Record from now
+              </button>
+              <button phx-click="record_from_start" class="btn btn-quiet btn-sm">
+                <.icon name="hero-arrow-uturn-left" /> Record from the beginning
+              </button>
+            <% end %>
 
-          <div class="relative rounded-xl well p-4 border border-base-content/[0.04] flex flex-col items-center justify-center min-h-24">
-            <audio
-              :if={@gathering.status == :live}
-              id="player"
-              phx-hook="HlsPlayer"
-              phx-update="ignore"
-              data-manifest={@manifest_url}
-              controls
-              autoplay
-              class="w-full h-10 accent-primary"
-            />
-            <p
-              :if={@gathering.status != :live}
-              class="text-sm font-medium text-base-content/40 py-4 text-center"
-            >
-              This Gathering isn't live right now.
-            </p>
-          </div>
-        </div>
-
-        <!-- Recording Actions Toolbar -->
-        <div class="flex flex-wrap items-center gap-2.5">
-          <%= if @recording do %>
-            <button
-              phx-click="stop_recording"
-              class="btn btn-error font-bold text-xs active:scale-95 transition-all shadow-lg"
-            >
-              <.icon name="hero-stop" class="size-4" /> Stop &amp; download
-            </button>
-            <span class="text-xs font-mono text-primary font-bold bg-primary/10 px-3 py-2 rounded-xl border border-primary/20">
-              Recording — {recording_elapsed_s(@recording, @head_sequence)}s
-            </span>
-          <% else %>
-            <button
-              phx-click="record"
-              class="btn btn-primary font-bold text-xs active:scale-95 transition-all shadow"
-            >
-              <.icon name="hero-[hero-record-option]" class="size-4" /> Record from now
-            </button>
-            <button
-              phx-click="record_from_start"
-              class="btn btn-outline font-bold text-xs border-base-content/20 hover:bg-base-content/10 active:scale-95 transition-all"
-            >
-              <.icon name="hero-arrow-uturn-left" class="size-4" /> Record from the beginning
-            </button>
-          <% end %>
-
-          <%= if @download_url do %>
-            <a
-              href={@download_url}
-              class="btn btn-success font-bold text-xs active:scale-95 transition-all shadow-lg"
-              download
-            >
-              <.icon name="hero-arrow-down-tray" class="size-4" /> Download your recording
+            <a :if={@download_url} href={@download_url} class="btn btn-primary btn-sm" download>
+              <.icon name="hero-arrow-down-tray" /> Download your recording
             </a>
-          <% end %>
+          </div>
         </div>
 
         <.transcript_panel

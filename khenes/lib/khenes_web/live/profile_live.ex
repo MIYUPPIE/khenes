@@ -1,9 +1,7 @@
 defmodule KhenesWeb.ProfileLive do
   @moduledoc """
-  The profile hub — avatar, name, tagline, stats, action row, and the
-  owner's post feed. Bespoke full-bleed chrome, not the generic
-  `Layouts.app` navbar — the red header band IS the page's top chrome,
-  per the mockup.
+  The profile hub: cover, avatar, name, tagline, stats, the owner's actions
+  and the post list.
   """
 
   use KhenesWeb, :live_view
@@ -247,179 +245,123 @@ defmodule KhenesWeb.ProfileLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="relative py-4 font-sans">
-        <!-- Profile Hero Header -->
-        <div class="relative max-w-2xl mx-auto px-4 sm:px-6">
-          <div class="rounded-3xl bg-base-200/60 border border-base-content/[0.06] overflow-hidden">
-            <!-- Cover Picture -->
-            <div class="relative h-28 sm:h-44 w-full bg-gradient-to-br from-primary/25 to-rose-700/25 group/cover">
-              <img
-                :if={@profile.cover_url}
-                src={@profile.cover_url}
-                class="absolute inset-0 w-full h-full object-cover"
+    <Layouts.app flash={@flash} current_scope={@current_scope} active={:profile}>
+      <div class="mx-auto max-w-2xl">
+        <div
+          :if={@profile.cover_url || @is_owner}
+          class="relative h-36 sm:h-52 rounded-lg overflow-hidden bg-sunken group/cover"
+        >
+          <img
+            :if={@profile.cover_url}
+            src={@profile.cover_url}
+            class="absolute inset-0 w-full h-full object-cover"
+          />
+          <form :if={@is_owner} id="cover-form" phx-change="validate_cover">
+            <label class="btn btn-sm absolute right-3 bottom-3 bg-surface!">
+              <.icon name="hero-camera" /> Change cover
+              <.live_file_input upload={@uploads.cover} class="sr-only" />
+            </label>
+          </form>
+        </div>
+
+        <header class="pt-5 pb-6 space-y-4">
+          <div class="flex items-end justify-between gap-4">
+            <div class="relative shrink-0">
+              <.avatar
+                avatar_url={@profile.avatar_url}
+                display_name={@profile.display_name}
+                size="size-20 sm:size-24"
               />
-              <form
-                :if={@is_owner}
-                id="cover-form"
-                phx-change="validate_cover"
-                class="absolute inset-0"
-              >
-                <label class="absolute inset-0 flex items-center justify-center gap-1.5 cursor-pointer bg-black/0 group-hover/cover:bg-black/40 transition-colors duration-200">
-                  <span class="flex items-center gap-1.5 text-xs font-bold text-white opacity-0 group-hover/cover:opacity-100 transition-opacity duration-200">
-                    <.icon name="hero-camera" class="size-4" /> Change cover
-                  </span>
-                  <.live_file_input upload={@uploads.cover} class="hidden" />
+              <form :if={@is_owner} id="avatar-form" phx-change="validate_avatar">
+                <label
+                  class="btn btn-icon rounded-full absolute -right-2 -bottom-1 bg-surface!"
+                  title="Change photo"
+                >
+                  <.icon name="hero-camera" />
+                  <.live_file_input upload={@uploads.avatar} class="sr-only" />
                 </label>
               </form>
             </div>
 
-            <div class="relative -mt-10 sm:-mt-12 px-6 sm:px-8 pb-6 sm:pb-8 flex flex-col sm:flex-row items-center sm:items-end gap-5 text-center sm:text-left">
-              <!-- Avatar Ring -->
-              <div class="relative shrink-0 group/avatar">
-                <div class="rounded-full ring-4 ring-base-200 shadow-lg">
-                  <.avatar
-                    avatar_url={@profile.avatar_url}
-                    display_name={@profile.display_name}
-                    size="size-20 sm:size-24"
-                  />
-                </div>
-                <form
-                  :if={@is_owner}
-                  id="avatar-form"
-                  phx-change="validate_avatar"
-                  class="absolute inset-0"
-                >
-                  <label class="absolute inset-0 rounded-full flex items-center justify-center cursor-pointer bg-black/0 group-hover/avatar:bg-black/50 transition-colors duration-200">
-                    <.icon
-                      name="hero-camera"
-                      class="size-5 text-white opacity-0 group-hover/avatar:opacity-100 transition-opacity duration-200"
-                    />
-                    <.live_file_input upload={@uploads.avatar} class="hidden" />
-                  </label>
-                </form>
-              </div>
-
-              <!-- Profile Info & Bio -->
-              <div class="flex-1 min-w-0 space-y-2 pt-2 sm:pt-0">
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h1 class="font-display text-2xl font-bold text-base-content tracking-wide">
-                      {@profile.display_name}
-                    </h1>
-                    <p class="text-xs text-base-content/50 font-medium">{@owner.email}</p>
-                  </div>
-
-                  <!-- Cling Action Button -->
-                  <div :if={!@is_owner} class="shrink-0">
-                    <button
-                      :if={!@clinging?}
-                      phx-click="cling"
-                      class="btn btn-primary btn-sm rounded-full font-semibold px-6 active:scale-95 transition-all shadow"
-                    >
-                      Cling
-                    </button>
-                    <button
-                      :if={@clinging?}
-                      phx-click="uncling"
-                      class="btn btn-outline btn-sm rounded-full font-semibold border-base-content/20 hover:bg-base-content/10 text-base-content px-6 active:scale-95 transition-all"
-                    >
-                      Clinging
-                    </button>
-                  </div>
-
-                  <div :if={@is_owner} class="shrink-0">
-                    <button
-                      type="button"
-                      phx-click={show_modal("edit-profile-modal")}
-                      class="btn btn-outline btn-sm rounded-full font-semibold border-base-content/20 hover:bg-base-content/10 text-base-content px-5 active:scale-95 transition-all"
-                    >
-                      <.icon name="hero-pencil-square" class="size-3.5" /> Edit Profile
-                    </button>
-                  </div>
-                </div>
-
-                <p
-                  :if={@profile.tagline not in [nil, ""]}
-                  class="text-xs font-semibold text-primary/90"
-                >
-                  {@profile.tagline}
-                </p>
-
-                <p
-                  :if={@profile.bio not in [nil, ""]}
-                  class="text-xs sm:text-sm text-base-content/80 leading-relaxed font-normal"
-                >
-                  {@profile.bio}
-                </p>
-              </div>
+            <div :if={!@is_owner} class="shrink-0">
+              <button :if={!@clinging?} phx-click="cling" class="btn btn-primary">Cling</button>
+              <button :if={@clinging?} phx-click="uncling" class="btn">Clinging</button>
             </div>
+            <button
+              :if={@is_owner}
+              type="button"
+              phx-click={show_modal("edit-profile-modal")}
+              class="btn btn-sm"
+            >
+              <.icon name="hero-pencil-square" /> Edit Profile
+            </button>
           </div>
 
-          <!-- Stats Grid Bar -->
-          <div class="grid grid-cols-4 gap-2.5 mt-4">
-            <.stat count={@post_count} label="Posts" />
-            <.stat count={@gathering_count} label="Gatherings" />
-            <.stat
-              count={@clinger_count}
-              label="Clingers"
-              navigate={~p"/profile/#{@owner.id}/clingers"}
-            />
-            <.stat count={@cling_count} label="Clings" navigate={~p"/profile/#{@owner.id}/clings"} />
+          <div class="min-w-0">
+            <h1 class="title">{@profile.display_name}</h1>
+            <p :if={@is_owner} class="meta break-all">{@owner.email}, only you can see this</p>
           </div>
+          <p :if={@profile.tagline not in [nil, ""]} class="font-serif italic text-xl text-red">
+            {@profile.tagline}
+          </p>
+          <p
+            :if={@profile.bio not in [nil, ""]}
+            class="leading-relaxed text-ink-2 whitespace-pre-line"
+            phx-no-format
+          >{@profile.bio}</p>
+        </header>
 
-          <!-- Quick Action Bar for Profile Owner (Inline) -->
-          <div
-            :if={@is_owner}
-            class="grid grid-cols-4 gap-2 mt-4 p-3 rounded-2xl bg-base-200/60 border border-base-content/[0.06]"
-          >
-            <.action_pill
-              icon="hero-microphone"
-              label="Start Gathering"
-              phx-click={JS.navigate(~p"/gatherings/new")}
-            />
-            <.action_pill
-              icon="hero-photo"
-              label="Upload Image"
-              phx-click="open_composer"
-              phx-value-kind="image"
-            />
-            <.action_pill
-              icon="hero-megaphone"
-              label="Tidings"
-              phx-click="open_composer"
-              phx-value-kind="tiding"
-            />
-            <.action_pill
-              icon="hero-signal"
-              label="Join Gathering"
-              phx-click={JS.navigate(~p"/gatherings")}
-            />
-          </div>
+        <div class="grid grid-cols-4 gap-3 border-y border-rule">
+          <.stat count={@post_count} label="Posts" />
+          <.stat count={@gathering_count} label="Gatherings" />
+          <.stat
+            count={@clinger_count}
+            label="Clingers"
+            navigate={~p"/profile/#{@owner.id}/clingers"}
+          />
+          <.stat count={@cling_count} label="Clings" navigate={~p"/profile/#{@owner.id}/clings"} />
         </div>
 
-        <!-- Main Profile Content Body -->
-        <div class="max-w-2xl mx-auto py-6 space-y-4 px-4 sm:px-6">
-          <!-- Live Now Banner -->
+        <div :if={@is_owner} class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-5">
+          <.action_pill
+            icon="hero-microphone"
+            label="Start Gathering"
+            phx-click={JS.navigate(~p"/gatherings/new")}
+          />
+          <.action_pill
+            icon="hero-photo"
+            label="Upload Image"
+            phx-click="open_composer"
+            phx-value-kind="image"
+          />
+          <.action_pill
+            icon="hero-megaphone"
+            label="Tidings"
+            phx-click="open_composer"
+            phx-value-kind="tiding"
+          />
+          <.action_pill
+            icon="hero-signal"
+            label="Join Gathering"
+            phx-click={JS.navigate(~p"/gatherings")}
+          />
+        </div>
+
+        <div class="pt-6 space-y-5">
           <div :if={@live_now != []} class="space-y-2">
             <.link
               :for={banner <- @live_now}
               navigate={~p"/gatherings/#{banner.id}"}
-              class="flex items-center gap-3 rounded-2xl bg-gradient-to-r from-primary to-rose-600 p-4 text-white
-                     transition-all duration-200 hover:opacity-95 active:scale-95 shadow border border-white/10"
+              class="note note-alert block"
             >
-              <.icon name="hero-signal" class="size-5 shrink-0 motion-safe:animate-pulse" />
-              <span class="text-xs sm:text-sm font-bold truncate">
-                {banner.broadcaster_name} is live now — {banner.title}
+              <span class="live">Live</span>
+              <span class="block font-semibold truncate">
+                {banner.broadcaster_name} is live now: {banner.title}
               </span>
             </.link>
           </div>
 
-          <!-- Recent Activity Circle Strip -->
-          <div
-            :if={@is_owner || @posts != []}
-            class="flex items-center gap-3 pb-2 overflow-x-auto custom-scrollbar"
-          >
+          <div :if={@is_owner || @posts != []} class="flex items-center gap-3 overflow-x-auto py-1">
             <.new_post_circle :if={@is_owner} phx-click="open_composer" phx-value-kind="tiding" />
             <.post_circle
               :for={post <- Enum.take(@posts, 8)}
@@ -428,127 +370,77 @@ defmodule KhenesWeb.ProfileLive do
             />
           </div>
 
-          <!-- Tiding Composer Modal Card -->
-          <div
-            :if={@composer == :tiding}
-            class="rounded-2xl bg-base-200/80 border border-base-content/[0.08] p-5"
-          >
-            <h3 class="font-display text-sm font-bold text-base-content mb-2 flex items-center gap-2">
-              <.icon name="hero-megaphone" class="size-4 text-primary" /> Publish Tiding
-            </h3>
-            <form phx-submit="post_tiding">
+          <form :if={@composer == :tiding} phx-submit="post_tiding" class="panel space-y-3">
+            <label class="block">
+              <span class="heading block mb-3">New tiding</span>
               <textarea
                 name="tiding[body]"
-                class="textarea w-full well border-base-content/10 text-base-content placeholder:text-base-content/30 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl text-sm leading-relaxed"
-                placeholder="What voice or thought do you want to share with your clings today?"
-                rows="3"
+                class="field"
+                placeholder="What do you want to share with your clings today?"
+                rows="4"
                 required
               ></textarea>
-              <div class="flex justify-end gap-2 mt-3">
-                <button
-                  type="button"
-                  phx-click="close_composer"
-                  class="btn btn-sm btn-ghost text-xs text-base-content/60"
-                >Cancel</button>
-                <button
-                  type="submit"
-                  class="btn btn-sm btn-primary font-bold text-xs active:scale-95 transition-all px-5"
-                >
-                  Publish
-                </button>
-              </div>
-            </form>
-          </div>
+            </label>
+            <div class="flex justify-end gap-2">
+              <button type="button" phx-click="close_composer" class="btn btn-quiet btn-sm">
+                Cancel
+              </button>
+              <button type="submit" class="btn btn-primary btn-sm">Publish</button>
+            </div>
+          </form>
 
-          <!-- Image Set Composer Modal Card -->
-          <div
+          <form
             :if={@composer == :image}
-            class="rounded-2xl bg-base-200/80 border border-base-content/[0.08] p-5"
+            phx-submit="post_images"
+            phx-change="validate_images"
+            id="image-upload-form"
+            class="panel space-y-3"
           >
-            <h3 class="font-display text-sm font-bold text-base-content mb-2 flex items-center gap-2">
-              <.icon name="hero-photo" class="size-4 text-primary" /> Upload Photo Collection
-            </h3>
-            <form
-              phx-submit="post_images"
-              phx-change="validate_images"
-              id="image-upload-form"
-              class="space-y-3"
-            >
-              <div class="p-4 rounded-xl border border-dashed border-base-content/20 well text-center">
-                <.live_file_input
-                  upload={@uploads.images}
-                  class="file-input file-input-primary file-input-sm w-full max-w-xs"
-                />
-              </div>
+            <h2 class="heading">New photo set</h2>
+            <.live_file_input upload={@uploads.images} class="field text-sm" />
 
-              <div
-                :for={entry <- @uploads.images.entries}
-                class="flex items-center gap-3 p-2 rounded-xl bg-base-content/[0.04] border border-base-content/[0.05]"
+            <div :for={entry <- @uploads.images.entries} class="flex items-center gap-3">
+              <.live_img_preview entry={entry} class="h-12 w-12 object-cover rounded-md shrink-0" />
+              <progress value={entry.progress} max="100" class="flex-1 h-2 accent-red">
+                {entry.progress}%
+              </progress>
+              <button
+                type="button"
+                phx-click="cancel_upload"
+                phx-value-ref={entry.ref}
+                class="btn btn-quiet btn-icon"
+                aria-label="Remove photo"
               >
-                <.live_img_preview entry={entry} class="h-12 w-12 object-cover rounded-lg shrink-0" />
-                <progress
-                  value={entry.progress}
-                  max="100"
-                  class="progress progress-primary flex-1 h-2"
-                >
-                  {entry.progress}%
-                </progress>
-                <button
-                  type="button"
-                  phx-click="cancel_upload"
-                  phx-value-ref={entry.ref}
-                  class="btn btn-xs btn-ghost text-error"
-                >
-                  <.icon name="hero-x-mark" class="size-4" />
-                </button>
-              </div>
+                <.icon name="hero-x-mark" />
+              </button>
+            </div>
 
-              <input
-                type="text"
-                name="title"
-                placeholder="Caption (optional)"
-                class="input w-full well border-base-content/10 text-base-content placeholder:text-base-content/30 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl text-xs h-10"
-              />
+            <input type="text" name="title" placeholder="Caption (optional)" class="field" />
 
-              <div class="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  phx-click="close_composer"
-                  class="btn btn-sm btn-ghost text-xs text-base-content/60"
-                >Cancel</button>
-                <button
-                  type="submit"
-                  class="btn btn-sm btn-primary font-bold text-xs active:scale-95 transition-all px-5"
-                >
-                  Publish Photos
-                </button>
-              </div>
-            </form>
-          </div>
+            <div class="flex justify-end gap-2">
+              <button type="button" phx-click="close_composer" class="btn btn-quiet btn-sm">
+                Cancel
+              </button>
+              <button type="submit" class="btn btn-primary btn-sm">Publish photos</button>
+            </div>
+          </form>
 
-          <!-- Posts List -->
-          <div :if={@posts != []} class="flex flex-col gap-3">
+          <div :if={@posts != []} class="rows">
             <.post_row :for={post <- @posts} post={post} navigate={~p"/posts/#{post.id}"} />
           </div>
 
-          <!-- Empty Posts State -->
-          <div :if={@posts == []} class="py-12 text-center text-base-content/40 space-y-1">
-            <.icon name="hero-document-text" class="size-8 text-base-content/20 mx-auto" />
-            <p class="text-sm font-medium">No posts yet.</p>
-          </div>
+          <p :if={@posts == []} class="meta py-10 border-y border-rule">No posts yet.</p>
         </div>
       </div>
 
       <.modal :if={@is_owner} id="edit-profile-modal">
-        <h3 class="font-display text-base font-bold text-base-content mb-4 flex items-center gap-2 pr-8">
-          <.icon name="hero-pencil-square" class="size-4 text-primary" /> Edit Profile
-        </h3>
+        <h3 class="heading pb-4 pr-8">Edit Profile</h3>
         <.form
           for={@profile_form}
           id="edit-profile-form"
           phx-change="validate_profile"
           phx-submit="save_profile"
-          class="space-y-3"
+          class="space-y-4"
         >
           <.input field={@profile_form[:display_name]} type="text" label="Display Name" required />
           <.input
@@ -564,20 +456,16 @@ defmodule KhenesWeb.ProfileLive do
             placeholder="Tell people about yourself"
             rows="4"
           />
-          <div class="flex justify-end gap-2 pt-1">
+          <div class="flex justify-end gap-2">
             <button
               type="button"
               phx-click={hide_modal("edit-profile-modal")}
-              class="btn btn-sm btn-ghost text-xs text-base-content/60"
+              class="btn btn-quiet btn-sm"
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              phx-disable-with="Saving..."
-              class="btn btn-sm btn-primary font-bold text-xs active:scale-95 transition-all px-5"
-            >
-              Save Changes
+            <button type="submit" phx-disable-with="Saving..." class="btn btn-primary btn-sm">
+              Save changes
             </button>
           </div>
         </.form>

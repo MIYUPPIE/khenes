@@ -1,8 +1,7 @@
 defmodule KhenesWeb.PostLive.Show do
   @moduledoc """
-  The post detail view — full media (image gallery, audio player +
-  waveform, or tiding text) and live Heart/Torch reactions. Bespoke
-  chrome again: a slim dark top bar, not the generic navbar.
+  The post detail view: full media (image gallery, audio player with
+  waveform, or tiding text) and live Heart/Torch reactions.
   """
 
   use KhenesWeb, :live_view
@@ -21,6 +20,7 @@ defmodule KhenesWeb.PostLive.Show do
     {:ok,
      socket
      |> assign(:post, post)
+     # commenting needs the viewer to have a profile to be shown with
      |> assign(:viewer_profile, viewer && Profiles.get_or_create!(viewer))
      |> assign(:comments, Posts.list_comments(post.id))
      |> assign_reactions(post.id)}
@@ -91,105 +91,52 @@ defmodule KhenesWeb.PostLive.Show do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="min-h-screen mesh-bg font-sans text-base-content pb-12">
-      <!-- Top Navigation Header -->
-      <div class="glass border-b border-base-content/10 px-4 sm:px-6 py-3 sticky top-0 z-30 flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <.link
-            navigate={~p"/feed"}
-            class="btn btn-circle btn-xs btn-ghost text-base-content/70 hover:text-base-content"
-          >
-            <.icon name="hero-arrow-left" class="size-4" />
-          </.link>
-          <.link navigate={~p"/"} class="shrink-0">
-            <.logo size="size-6 sm:size-7" text_size="text-xs sm:text-sm" />
-          </.link>
-        </div>
+    <Layouts.app flash={@flash} current_scope={@current_scope} active={:feed}>
+      <article class="mx-auto max-w-2xl space-y-6">
+        <.link navigate={~p"/feed"} class="link inline-flex items-center gap-1.5 text-sm">
+          <.icon name="hero-arrow-left" /> Feed
+        </.link>
 
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            data-theme-toggle
-            class="btn btn-ghost btn-xs btn-circle text-base-content/60 hover:text-base-content"
-            title="Toggle day/night theme"
-            aria-label="Toggle day/night theme"
-          >
-            <.icon name="hero-sun" class="theme-icon-sun size-4" />
-            <.icon name="hero-moon" class="theme-icon-moon size-4" />
-          </button>
-
-          <.link :if={@viewer_profile} navigate={~p"/profile/#{@current_scope.user.id}"}>
-            <.avatar
-              avatar_url={@viewer_profile.avatar_url}
-              display_name={@viewer_profile.display_name}
-              size="size-8"
-            />
-          </.link>
-        </div>
-      </div>
-
-      <div class="max-w-xl mx-auto px-4 sm:px-6 pt-6 space-y-5">
-        <!-- Author Info Header -->
-        <div class="flex items-center gap-3.5 rise-in">
-          <.link navigate={~p"/profile/#{@post.user_id}"}>
-            <.avatar
-              avatar_url={@post.user.profile.avatar_url}
-              display_name={@post.user.profile.display_name}
-              size="size-12"
-            />
-          </.link>
-          <div class="flex-1 min-w-0">
-            <.link
-              navigate={~p"/profile/#{@post.user_id}"}
-              class="font-display text-base font-bold text-base-content hover:text-primary transition-colors block truncate"
-            >
-              {@post.user.profile.display_name}
+        <header class="space-y-4">
+          <h1 :if={@post.kind != :tiding} class="title">{headline(@post)}</h1>
+          <div class="flex items-center gap-3">
+            <.link navigate={~p"/profile/#{@post.user_id}"}>
+              <.avatar
+                avatar_url={@post.user.profile.avatar_url}
+                display_name={@post.user.profile.display_name}
+                size="size-11"
+              />
             </.link>
-            <p class="text-xs text-base-content/50">
-              {headline(@post)}
+            <p class="flex-1 min-w-0">
+              <.link
+                navigate={~p"/profile/#{@post.user_id}"}
+                class="row-title block truncate hover:text-red"
+              >
+                {@post.user.profile.display_name}
+              </.link>
+              <span class="meta">{Calendar.strftime(@post.inserted_at, "%-d %B %Y")}</span>
             </p>
           </div>
+        </header>
+
+        <div :if={@post.kind == :image_set} class="space-y-4">
+          <img :for={m <- @post.media} src={m.url} class="w-full rounded-lg bg-sunken" />
         </div>
 
-        <!-- Post Content Card -->
-        <!-- Image Set -->
-        <div :if={@post.kind == :image_set} class="flex flex-col gap-3">
-          <img
-            :for={m <- @post.media}
-            src={m.url}
-            class="w-full object-cover rounded-2xl depth-card rise-in border border-base-content/10"
+        <div :if={@post.kind == :audio} class="border-y border-rule py-5">
+          <canvas
+            :if={@post.waveform}
+            id={"waveform-#{@post.id}"}
+            phx-hook=".WaveformPlayer"
+            phx-update="ignore"
+            data-peaks={Jason.encode!(@post.waveform)}
+            data-src={audio_url(@post)}
+            width="600"
+            height="80"
+            class="w-full h-20 cursor-pointer text-red"
           />
-        </div>
-
-        <!-- Audio Post -->
-        <div :if={@post.kind == :audio} class="rise-in">
-          <div class="rounded-2xl glass depth-card p-5 border border-base-content/10 space-y-3">
-            <div class="flex items-center justify-between text-xs font-bold text-base-content/80">
-              <span class="flex items-center gap-2">
-                <.icon name="hero-musical-note" class="size-4 text-primary" /> Audio Waveform Preview
-              </span>
-              <span class="text-[10px] text-base-content/50 uppercase font-mono">Tap waveform to play</span>
-            </div>
-            <div class="rounded-xl well p-4 border border-base-content/5 flex items-center justify-center">
-              <canvas
-                :if={@post.waveform}
-                id={"waveform-#{@post.id}"}
-                phx-hook=".WaveformPlayer"
-                phx-update="ignore"
-                data-peaks={Jason.encode!(@post.waveform)}
-                data-src={audio_url(@post)}
-                width="600"
-                height="80"
-                class="w-full h-20 cursor-pointer"
-              />
-              <audio
-                :if={!@post.waveform}
-                controls
-                src={audio_url(@post)}
-                class="w-full accent-primary"
-              />
-            </div>
-          </div>
+          <p :if={@post.waveform} class="meta mt-2">Tap the waveform to play or pause.</p>
+          <audio :if={!@post.waveform} controls src={audio_url(@post)} class="w-full" />
           <script :type={Phoenix.LiveView.ColocatedHook} name=".WaveformPlayer">
             export default {
               mounted() {
@@ -201,7 +148,8 @@ defmodule KhenesWeb.PostLive.Show do
                 const draw = () => {
                   const { width, height } = this.el;
                   ctx.clearRect(0, 0, width, height);
-                  ctx.fillStyle = "#e11d48";
+                  // the theme's red, read from the element so both themes work
+                  ctx.fillStyle = getComputedStyle(this.el).color;
                   const barWidth = width / Math.max(peaks.length, 1);
                   const max = Math.max(...peaks, 1);
                   peaks.forEach((p, i) => {
@@ -210,81 +158,56 @@ defmodule KhenesWeb.PostLive.Show do
                   });
                 };
                 draw();
+                this.themeObserver = new MutationObserver(draw);
+                this.themeObserver.observe(document.documentElement, { attributeFilter: ["data-theme"] });
 
                 this.el.addEventListener("click", () => {
                   if (audio.paused) audio.play(); else audio.pause();
                 });
               },
               destroyed() {
+                this.themeObserver?.disconnect();
                 this.audio?.pause();
               }
             };
           </script>
         </div>
 
-        <!-- Tiding Text -->
-        <div :if={@post.kind == :tiding} class="rise-in">
-          <div class="rounded-2xl glass depth-card p-6 border border-base-content/10">
-            <p class="text-base sm:text-lg leading-relaxed text-base-content/95 font-normal whitespace-pre-line">
-              {@post.body}
-            </p>
-          </div>
-        </div>
+        <p
+          :if={@post.kind == :tiding}
+          class="font-serif text-2xl sm:text-3xl leading-snug whitespace-pre-line break-words"
+          phx-no-format
+        >{@post.body}</p>
 
-        <!-- Reactions Bar -->
-        <div class="flex items-center gap-3 pt-2 rise-in">
+        <div class="flex items-center gap-1 border-y border-rule py-2">
           <button
             type="button"
             phx-click="toggle_reaction"
             phx-value-kind="heart"
-            class={[
-              "flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold tracking-wide border",
-              "transition-all duration-200 active:scale-95 shadow-md",
-              @hearted? && "bg-primary/20 text-primary border-primary/40 depth-glow",
-              !@hearted? &&
-                "glass text-base-content/70 border-base-content/10 hover:text-base-content"
-            ]}
+            class="react"
+            aria-pressed={to_string(@hearted?)}
+            aria-label="Heart"
           >
-            <.icon
-              name="hero-heart"
-              class={[
-                "size-4",
-                @hearted? && "fill-current text-primary",
-                !@hearted? && "text-base-content/60"
-              ]}
-            />
+            <.icon name={if @hearted?, do: "hero-heart-solid", else: "hero-heart"} />
             <span>{@heart_count}</span>
           </button>
-
           <button
             type="button"
             phx-click="toggle_reaction"
             phx-value-kind="torch"
-            class={[
-              "flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold tracking-wide border",
-              "transition-all duration-200 active:scale-95 shadow-md",
-              @torched? && "bg-rose-500/20 text-rose-400 border-rose-500/40 depth-glow",
-              !@torched? &&
-                "glass text-base-content/70 border-base-content/10 hover:text-base-content"
-            ]}
+            class="react"
+            aria-pressed={to_string(@torched?)}
+            aria-label="Torch"
           >
-            <.icon
-              name="hero-fire"
-              class={[
-                "size-4",
-                @torched? && "fill-current text-rose-400",
-                !@torched? && "text-base-content/60"
-              ]}
-            />
+            <.icon name={if @torched?, do: "hero-fire-solid", else: "hero-fire"} />
             <span>{@torch_count}</span>
           </button>
-
           <.comment_button post_id={@post.id} count={length(@comments)} />
         </div>
-      </div>
+      </article>
 
       <.comment_modal post_id={@post.id} comments={@comments} current_scope={@current_scope} />
-    </div>
+    </Layouts.app>
     """
   end
 

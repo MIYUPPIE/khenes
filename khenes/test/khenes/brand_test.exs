@@ -23,7 +23,8 @@ defmodule Khenes.BrandTest do
   end
 
   test "every brand asset the app links to exists" do
-    for asset <- ~w(favicon.ico images/khenes-mark.png images/icons/icon-192.png
+    for asset <-
+          ~w(favicon.ico fonts/inter-latin-wght-normal.woff2 fonts/newsreader-latin-wght-normal.woff2 images/icons/icon-192.png
                     images/icons/icon-512.png images/icons/icon-maskable-512.png
                     images/icons/apple-touch-icon.png) do
       assert File.regular?(Path.join("priv/static", asset)), asset

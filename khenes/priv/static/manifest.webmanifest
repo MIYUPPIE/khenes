@@ -1,12 +1,12 @@
 {
-  "name": "Khenes — The gathering place",
+  "name": "Khenes, the gathering place",
   "short_name": "Khenes",
   "description": "Audio-first social platform: live Gatherings and a feed of audio, image, and text posts.",
   "start_url": "/",
   "id": "/",
   "display": "standalone",
-  "background_color": "#1a1a1a",
-  "theme_color": "#1a1a1a",
+  "background_color": "#fbfaf8",
+  "theme_color": "#9b0f0f",
   "orientation": "portrait",
   "icons": [
     {

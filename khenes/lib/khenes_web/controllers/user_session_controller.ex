@@ -7,7 +7,7 @@ defmodule KhenesWeb.UserSessionController do
   # magic link login requested from the "Forgot password?" link: send the user
   # straight to Settings to set a new password instead of the default landing page.
   def create(conn, %{"user" => %{"return_to" => "/users/settings"}} = params) do
-    create(conn, params, "You're in — set a new password below.")
+    create(conn, params, "You're in. Set a new password below.")
   end
 
   def create(conn, %{"_action" => "confirmed"} = params) do

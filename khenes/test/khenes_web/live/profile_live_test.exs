@@ -35,6 +35,20 @@ defmodule KhenesWeb.ProfileLiveTest do
       refute html =~ ">Cling<"
     end
 
+    test "an email address is shown to its owner and to nobody else", %{
+      conn: conn,
+      alice: alice,
+      bob: bob
+    } do
+      for viewer <- [conn, log_in_user(conn, bob)] do
+        {:ok, _lv, html} = live(viewer, ~p"/profile/#{alice.id}")
+        refute html =~ alice.email
+      end
+
+      {:ok, _lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
+      assert html =~ alice.email
+    end
+
     test "unknown profile id renders 404", %{conn: conn} do
       assert_raise Ecto.NoResultsError, fn ->
         live(conn, ~p"/profile/#{Ecto.UUID.generate()}")
