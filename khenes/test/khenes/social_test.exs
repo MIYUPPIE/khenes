@@ -153,4 +153,27 @@ defmodule Khenes.SocialTest do
       assert Social.clinging_set(viewer.id, []) == MapSet.new()
     end
   end
+
+  describe "suggest_for/2" do
+    test "puts friends of friends before strangers, and never people you already know" do
+      [me, friend, theirs, active, quiet] = for _ <- 1..5, do: user_fixture()
+      {:ok, _} = Social.cling(me.id, friend.id)
+      {:ok, _} = Social.cling(friend.id, theirs.id)
+      for user <- [me, friend, active], do: post(user)
+
+      assert [%{user: first, mutuals: 1}, %{user: second, mutuals: 0}] = Social.suggest_for(me.id)
+      assert [first.id, second.id] == [theirs.id, active.id]
+      assert first.profile.display_name
+      refute quiet.id in [first.id, second.id]
+    end
+
+    test "a visitor sees who is active" do
+      active = user_fixture()
+      post(active)
+      assert [%{user: %{id: id}}] = Social.suggest_for(nil)
+      assert id == active.id
+    end
+
+    defp post(user), do: {:ok, _} = Khenes.Posts.create_tiding(user.id, %{"body" => "Hi"})
+  end
 end

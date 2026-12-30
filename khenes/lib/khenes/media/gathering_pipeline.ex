@@ -41,11 +41,15 @@ defmodule Khenes.Media.GatheringPipeline do
   use Membrane.Pipeline
 
   alias Khenes.Media.Audio.{AACDecoder, AACEncoder, EffectsFilter, Transcriber}
-  alias Khenes.Media.AudioEffects
+  alias Khenes.Media.{AudioEffects, BrowserBroadcastBridge, RTMPEndpoint}
   alias Membrane.HTTPAdaptiveStream.SinkBin
   alias Membrane.Time
 
   @segment_duration Time.seconds(4)
+
+  # How long an ending Gathering may take to write out its last words. It is
+  # about four seconds in practice; past this it is ended with what there is.
+  @goodbye_ms 12_000
 
   # ── Public API ────────────────────────────────────────────────────────
 
@@ -63,18 +67,16 @@ defmodule Khenes.Media.GatheringPipeline do
     do: {:via, Registry, {Khenes.Media.GatheringRegistry, gathering_id}}
 
   @doc """
-  Manually ends `gathering_id`'s Gathering — the broadcaster's "End
-  Gathering" button on `KhenesWeb.GatheringLive.New`.
+  Ends a Gathering because its host asked to, however their sound comes in.
 
-  Works no matter how they connected: OBS/RTMP directly, or the
-  browser-mic bridge, which loops back into this same pipeline (see
-  moduledoc). If a pipeline is actually running, asks it to end itself
-  exactly as it would on a natural RTMP disconnect (`handle_call/3`
-  below) — which also tears down the RTMP source, so OBS sees the
-  connection drop rather than silently streaming into a Gathering the
-  DB already considers over. If no pipeline is running (it never
-  connected, or already ended on its own), flips the row directly —
-  nothing left to tear down.
+  A browser is asked for its last second; any other encoder is hung up on. The
+  rest is what happens when one disconnects by itself: everything it sent is
+  processed and written, and only then is the Gathering over. Stopping the
+  pipeline on the spot would lose whatever was still inside it, which is the last
+  few seconds of every recording.
+
+  Without a pipeline (nothing ever connected, or it is already gone) the row is
+  ended directly.
   """
   @spec stop(Ecto.UUID.t()) :: :ok
   def stop(gathering_id) do
@@ -82,6 +84,18 @@ defmodule Khenes.Media.GatheringPipeline do
       [{pid, _}] -> Membrane.Pipeline.call(pid, :stop_broadcast)
       [] -> end_gathering_once(gathering_id)
     end
+
+    :ok
+  end
+
+  @doc """
+  The host was last heard at `at`, however long it took to be sure they were
+  gone. A Gathering lasts as long as its host was on the air.
+  """
+  @spec off_air_since(Ecto.UUID.t(), DateTime.t()) :: :ok
+  def off_air_since(gathering_id, at) do
+    with [{pid, _}] <- Registry.lookup(Khenes.Media.GatheringRegistry, gathering_id),
+         do: send(pid, {:off_air_since, at})
 
     :ok
   end
@@ -139,7 +153,7 @@ defmodule Khenes.Media.GatheringPipeline do
       |> get_child(:hls)
     ]
 
-    state = %{gathering_id: gathering_id, started_at: DateTime.utc_now()}
+    state = %{gathering_id: gathering_id, client_ref: client_ref, stopped_at: nil}
 
     # Flip the Gathering live in the DB and tell every Clinger's feed.
     Khenes.Gatherings.mark_live!(gathering_id)
@@ -174,11 +188,26 @@ defmodule Khenes.Media.GatheringPipeline do
     {[notify_child: {:transcriber, {:set_enabled, enabled?}}, reply: :ok], state}
   end
 
-  # The broadcaster manually ended the Gathering — see stop/1 above.
+  # The host ended the Gathering: see stop/1.
   @impl true
   def handle_call(:stop_broadcast, _ctx, state) do
-    end_gathering_once(state.gathering_id)
-    {[terminate: :normal, reply: :ok], state}
+    unless BrowserBroadcastBridge.ask_to_finish(state.gathering_id),
+      do: RTMPEndpoint.hang_up(state.client_ref)
+
+    Process.send_after(self(), :goodbye, @goodbye_ms)
+    # The host was on the air until now, not until the last segment is written.
+    {[reply: :ok], %{state | stopped_at: state.stopped_at || DateTime.utc_now(:second)}}
+  end
+
+  @impl true
+  def handle_info({:off_air_since, at}, _ctx, state),
+    do: {[], %{state | stopped_at: state.stopped_at || at}}
+
+  # The last words are taking too long. End with what there is.
+  @impl true
+  def handle_info(:goodbye, _ctx, state) do
+    end_gathering_once(state.gathering_id, state.stopped_at)
+    {[terminate: :normal], state}
   end
 
   # Broadcaster disconnected / ended the Gathering.
@@ -193,21 +222,19 @@ defmodule Khenes.Media.GatheringPipeline do
   # own end-of-stream callback for `:hls` never fired at all; this did.
   @impl true
   def handle_child_notification(:end_of_stream, :hls, _ctx, state) do
-    end_gathering_once(state.gathering_id)
+    end_gathering_once(state.gathering_id, state.stopped_at)
     {[terminate: :normal], state}
   end
 
   def handle_child_notification(_notification, _child, _ctx, state), do: {[], state}
 
-  # Shared by the natural end-of-stream path and the manual stop/1 path
-  # (both the in-process handle_call/3 above and stop/1's own no-pipeline
-  # fallback) — guarded on current status so whichever of a natural RTMP
-  # disconnect and a manual "End Gathering" click wins the race, the
-  # loser is a no-op rather than a duplicate archive job (which would
-  # otherwise publish two replay Posts for the same Gathering).
-  defp end_gathering_once(gathering_id) do
+  # Every way a Gathering can end comes through here, and more than one can
+  # happen at once (an encoder that disconnects while its host presses End).
+  # Only the first counts; a second archive job would publish the replay twice.
+  defp end_gathering_once(gathering_id, at \\ nil) do
     if Khenes.Gatherings.get!(gathering_id).status != :ended do
-      Khenes.Gatherings.mark_ended!(gathering_id)
+      Khenes.Gatherings.mark_ended!(gathering_id, at || DateTime.utc_now(:second))
+      Khenes.Recordings.finish_all(gathering_id)
 
       Phoenix.PubSub.broadcast(
         Khenes.PubSub,

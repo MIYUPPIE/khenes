@@ -100,4 +100,42 @@ defmodule Khenes.Media.RTMPEndpointTest do
       refute_received {:unexpectedly_returned, _}
     end
   end
+
+  describe "hang_up/1" do
+    # What membrane_rtmp_plugin's client process has: a socket in its state, and
+    # an ending for when the other side closes it.
+    defmodule Client do
+      use GenServer
+      def init({socket, test}), do: {:ok, %{socket: socket, test: test}}
+
+      def handle_info({:tcp_closed, socket}, %{socket: socket} = state) do
+        send(state.test, :end_of_stream)
+        {:noreply, state}
+      end
+    end
+
+    test "closes the encoder's connection, and tells the process that reads it" do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false])
+      {:ok, port} = :inet.port(listener)
+      {:ok, encoder} = :gen_tcp.connect(~c"localhost", port, [:binary, active: false])
+      {:ok, socket} = :gen_tcp.accept(listener)
+
+      client =
+        start_supervised!(%{
+          id: Client,
+          start: {GenServer, :start_link, [Client, {socket, self()}]}
+        })
+
+      assert :ok = RTMPEndpoint.hang_up(client)
+      assert_receive :end_of_stream
+      assert {:error, :closed} = :gen_tcp.recv(encoder, 0, 1_000)
+    end
+
+    test "an encoder that has just left is no trouble" do
+      gone = spawn(fn -> :ok end)
+      ref = Process.monitor(gone)
+      assert_receive {:DOWN, ^ref, _, _, _}
+      assert :ok = RTMPEndpoint.hang_up(gone)
+    end
+  end
 end

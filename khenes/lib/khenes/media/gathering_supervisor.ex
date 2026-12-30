@@ -1,5 +1,8 @@
 defmodule Khenes.Media.GatheringSupervisor do
-  @moduledoc "DynamicSupervisor owning one GatheringPipeline per live stream."
+  @moduledoc """
+  Owns what runs for each live stream: its `GatheringPipeline`, and the
+  `BrowserBroadcastBridge` in front of it when the host broadcasts from a browser.
+  """
   use DynamicSupervisor
 
   def start_link(init_arg),
@@ -30,5 +33,17 @@ defmodule Khenes.Media.GatheringSupervisor do
     }
 
     DynamicSupervisor.start_child(__MODULE__, child_spec)
+  end
+
+  @doc "The browser bridge for this Gathering, started if it is not running."
+  def start_bridge(gathering, take) do
+    case DynamicSupervisor.start_child(
+           __MODULE__,
+           {Khenes.Media.BrowserBroadcastBridge, {gathering, take}}
+         ) do
+      {:ok, pid} -> {:ok, pid}
+      {:error, {:already_started, pid}} -> {:ok, pid}
+      error -> error
+    end
   end
 end

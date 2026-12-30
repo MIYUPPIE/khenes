@@ -95,7 +95,7 @@ async function openPage(send, sessions, browserContextId, {width = 1280, height 
     },
 
     // Polls until the expression is truthy, and says what it was waiting for.
-    async until(expression, what = expression, timeout = 6000) {
+    async until(expression, what = expression, timeout = 20000) {
       const end = Date.now() + timeout
       for (;;) {
         const value = await page.eval(expression).catch(() => null)

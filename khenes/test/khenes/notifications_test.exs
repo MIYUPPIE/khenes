@@ -118,4 +118,44 @@ defmodule Khenes.NotificationsTest do
       assert Notifications.unread_count(other.id) == 1
     end
   end
+
+  describe "group/1" do
+    test "folds a day's hearts on one post together and keeps clings apart" do
+      [me, a, b] = for _ <- 1..3, do: user_fixture()
+      {:ok, post} = Posts.create_tiding(me.id, %{"body" => "Hello"})
+
+      {:ok, _} =
+        Notifications.notify(me.id, a.id, :reaction, post_id: post.id, reaction_kind: :heart)
+
+      {:ok, _} =
+        Notifications.notify(me.id, b.id, :reaction, post_id: post.id, reaction_kind: :heart)
+
+      {:ok, _} =
+        Notifications.notify(me.id, b.id, :reaction, post_id: post.id, reaction_kind: :torch)
+
+      {:ok, _} = Notifications.notify(me.id, a.id, :cling)
+      {:ok, _} = Notifications.notify(me.id, b.id, :cling)
+
+      groups = me.id |> Notifications.list_for_user() |> Notifications.group()
+
+      hearts = Enum.find(groups, &(&1.reaction_kind == :heart))
+      assert Enum.sort(Enum.map(hearts.actors, & &1.id)) == Enum.sort([a.id, b.id])
+      assert hearts.post.body == "Hello"
+      assert hearts.unread?
+      assert Enum.count(groups, &(&1.type == :cling)) == 2
+      assert length(groups) == 4
+    end
+
+    test "reading the inbox tells every open page the count dropped" do
+      [me, a] = [user_fixture(), user_fixture()]
+      {:ok, _} = Notifications.notify(me.id, a.id, :cling)
+      Phoenix.PubSub.subscribe(Khenes.PubSub, "user:#{me.id}:notifications")
+
+      assert Notifications.mark_all_read(me.id) == 1
+      assert_receive {:notifications_changed, _}
+      assert Notifications.mark_all_read(me.id) == 0
+      refute_receive {:notifications_changed, _}, 50
+      assert [%{unread?: false}] = me.id |> Notifications.list_for_user() |> Notifications.group()
+    end
+  end
 end

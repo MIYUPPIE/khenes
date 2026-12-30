@@ -80,13 +80,13 @@ defmodule KhenesWeb.PostLive.Show do
   end
 
   @impl true
-  def handle_info({:reaction_updated, _post_id}, socket) do
-    {:noreply, assign_reactions(socket, socket.assigns.post.id)}
-  end
+  def handle_info({:post_engagement, _post_id, _counts}, socket),
+    do: {:noreply, assign_reactions(socket, socket.assigns.post.id)}
 
-  def handle_info({:comment_added, post_id}, socket) do
-    {:noreply, assign(socket, :comments, Posts.list_comments(post_id))}
-  end
+  def handle_info({:comment_added, comment}, socket),
+    do: {:noreply, assign(socket, :comments, Posts.list_comments(comment.post_id))}
+
+  def handle_info(_message, socket), do: {:noreply, socket}
 
   @impl true
   def render(assigns) do

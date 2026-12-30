@@ -25,3 +25,15 @@ A fresh install needs none of this. For a server that already runs Agora:
 Local development, to copy your dev data and keep the original:
 
     createdb -T agora_dev khenes_dev
+
+# Upgrading Khenes itself
+
+Each time: rebuild, run `/app/bin/migrate`, restart. Then, once, after the
+version that brought the redesign (30 December 2026):
+
+1. `/app/bin/khenes eval "Khenes.Release.draw_waveforms()"` draws the waveform of
+   every recording published before there were any. It can be run again safely.
+2. Restart when nobody is live. A restart ends the Gatherings that are on the air.
+
+`/app/bin/khenes eval "Khenes.Release.engagement()"` prints how much people
+listen, come back and answer each other over the last seven days.

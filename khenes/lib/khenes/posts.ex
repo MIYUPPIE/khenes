@@ -2,19 +2,23 @@ defmodule Khenes.Posts do
   @moduledoc """
   Posts (audio, image sets, tidings), reactions, and the feed.
 
-  Audio posts have no manual "upload" entry point — they're created by
-  Phase 4/5's ArchiveGathering worker when a live Gathering ends and its
-  recording becomes a replay post. `create_audio_post/2` exists here so
-  that worker (and tests) have something to call.
+  Audio posts come from two places: a voice tiding recorded in the composer
+  (`create_voice_post/3`), and a live Gathering whose recording becomes a
+  replay when it ends (`create_audio_post/3`, called by ArchiveGathering).
 
   Feed delivery is fan-out-on-write: posting broadcasts to every
   clinger's own `feed:<clinger_id>` topic, so a viewer subscribes to
   exactly one topic regardless of how many people they cling to.
+
+  Everything that happens to a post afterwards goes out on `post:<id>`:
+  `{:post_engagement, id, counts}` with counts worked out once by whoever
+  caused the change, `{:comment_added, comment}` and `{:post_deleted, id}`.
   """
 
   import Ecto.Query
 
-  alias Khenes.Posts.{Comment, Post, PostMedia, Reaction}
+  alias Khenes.Media.Storage, as: AudioStorage
+  alias Khenes.Posts.{Comment, Post, PostMedia, Reaction, Storage, VoiceProcessor}
   alias Khenes.{Notifications, Repo, Social}
 
   # ── Creating posts ──────────────────────────────────────────────────────
@@ -61,9 +65,28 @@ defmodule Khenes.Posts do
   end
 
   @doc """
-  Used by the Phase 4/5 ArchiveGathering worker — no UI calls this
-  directly. `audio` is `%{url: ..., byte_size: ...}` for the already-
-  uploaded recording.
+  Publishes a voice tiding from the recording a browser made at `src_path`.
+  `{:error, :unreadable}` means there was no usable sound in it.
+  """
+  def create_voice_post(user_id, attrs, src_path) do
+    with {:ok, voice} <- VoiceProcessor.process(src_path) do
+      try do
+        with {:ok, url} <-
+               AudioStorage.put(voice.path, "voices/#{Ecto.UUID.generate()}.m4a", "audio/mp4") do
+          attrs =
+            Map.merge(attrs, %{"duration_ms" => voice.duration_ms, "waveform" => voice.waveform})
+
+          create_audio_post(user_id, attrs, %{url: url, byte_size: voice.byte_size})
+        end
+      after
+        File.rm(voice.path)
+      end
+    end
+  end
+
+  @doc """
+  An audio post from an already stored recording: `audio` is
+  `%{url: ..., byte_size: ...}`.
   """
   def create_audio_post(user_id, attrs, %{url: url} = audio) do
     post_attrs = Map.merge(attrs, %{"user_id" => user_id, "kind" => :audio})
@@ -101,6 +124,52 @@ defmodule Khenes.Posts do
     end
   end
 
+  @doc """
+  Draws the waveform of every recording that has none, returning `{id, :ok}` or
+  `{id, :unreadable}` for each. For recordings made before waveforms existed.
+  """
+  def draw_missing_waveforms do
+    Post
+    |> where([p], p.kind == :audio and is_nil(p.waveform))
+    |> preload(:media)
+    |> Repo.all()
+    |> Enum.map(fn post ->
+      with %{url: url} <- Enum.find(post.media, &(&1.kind == :audio)),
+           {:ok, bars} <- url |> AudioStorage.readable() |> Khenes.Media.Waveform.bars() do
+        {:ok, _} = post |> Ecto.Changeset.change(waveform: bars) |> Repo.update()
+        {post.id, :ok}
+      else
+        _ -> {post.id, :unreadable}
+      end
+    end)
+  end
+
+  @doc """
+  Deletes a post and its files. Only its author can; for anyone else the post
+  is `{:error, :not_found}`.
+  """
+  def delete_post(user_id, post_id) do
+    case Post |> Repo.get_by(id: post_id, user_id: user_id) |> Repo.preload(:media) do
+      nil ->
+        {:error, :not_found}
+
+      post ->
+        {:ok, _} = Repo.delete(post)
+
+        for media <- post.media do
+          if media.kind == :audio,
+            do: AudioStorage.delete(media.url),
+            else: Storage.delete(media.url)
+        end
+
+        broadcast(post.id, {:post_deleted, post.id})
+        {:ok, post}
+    end
+  end
+
+  defp broadcast(post_id, message),
+    do: Phoenix.PubSub.broadcast(Khenes.PubSub, "post:#{post_id}", message)
+
   # ── Reading ──────────────────────────────────────────────────────────────
 
   def get_post!(id) do
@@ -130,35 +199,58 @@ defmodule Khenes.Posts do
   posts if nil, or if `user_id` neither clings to anyone nor has posted
   anything themselves), newest first — the main feed.
   """
-  def list_feed_for(user_id, opts \\ [])
+  def list_feed_for(user_id, opts \\ []), do: user_id |> feed_source() |> list_feed(opts)
 
-  def list_feed_for(nil, opts) do
-    limit = Keyword.get(opts, :limit, 50)
+  @doc """
+  Whose posts make up `user_id`'s feed: `{:people, ids}`, or `:everyone` for a
+  visitor and for someone whose people have not posted anything yet.
+  """
+  def feed_source(nil), do: :everyone
 
+  def feed_source(user_id) do
+    ids = [user_id | Social.clinged_ids(user_id)]
+    if Repo.exists?(where(Post, [p], p.user_id in ^ids)), do: {:people, ids}, else: :everyone
+  end
+
+  @doc """
+  One page of a feed, newest first. Pass the last post of the previous page as
+  `:after` to carry on from there; posts published meanwhile do not shift it.
+  """
+  def list_feed(source, opts \\ []) do
     Post
+    |> from_source(source)
+    |> older_than(opts[:after])
     |> order_by(desc: :inserted_at, desc: :id)
-    |> limit(^limit)
+    |> limit(^Keyword.get(opts, :limit, 50))
     |> preload([:media, user: :profile])
     |> Repo.all()
   end
 
-  def list_feed_for(user_id, opts) do
-    limit = Keyword.get(opts, :limit, 50)
-    ids = [user_id | Social.clinged_ids(user_id)]
+  defp from_source(query, :everyone), do: query
+  defp from_source(query, {:people, ids}), do: where(query, [p], p.user_id in ^ids)
 
-    posts =
-      Post
-      |> where([p], p.user_id in ^ids)
-      |> order_by(desc: :inserted_at, desc: :id)
-      |> limit(^limit)
-      |> preload([:media, user: :profile])
-      |> Repo.all()
+  defp older_than(query, nil), do: query
 
-    if posts == [] do
-      list_feed_for(nil, opts)
-    else
-      posts
-    end
+  defp older_than(query, %{inserted_at: at, id: id}) do
+    where(query, [p], p.inserted_at < ^at or (p.inserted_at == ^at and p.id < ^id))
+  end
+
+  @doc "The replay made from a Gathering, if it has been published."
+  def replay_of(gathering_id) do
+    Post
+    |> where(gathering_id: ^gathering_id)
+    |> preload([:media, user: :profile])
+    |> Repo.one()
+  end
+
+  @doc "Other recordings by the same person, newest first: what to hear next."
+  def more_audio_from(%Post{} = post, limit \\ 5) do
+    Post
+    |> where([p], p.user_id == ^post.user_id and p.kind == :audio and p.id != ^post.id)
+    |> order_by(desc: :inserted_at, desc: :id)
+    |> limit(^limit)
+    |> preload([:media, user: :profile])
+    |> Repo.all()
   end
 
   # ── Reactions ────────────────────────────────────────────────────────────
@@ -213,6 +305,21 @@ defmodule Khenes.Posts do
     end
   end
 
+  @doc "Everything a card needs to know about its reactions and comments, for many posts at once."
+  def engagement_for(post_ids, viewer_id) do
+    comments = comment_counts_for(post_ids)
+
+    post_ids
+    |> reaction_summary_for(viewer_id)
+    |> Map.new(fn {id, summary} -> {id, Map.put(summary, :comment_count, comments[id])} end)
+  end
+
+  defp broadcast_engagement(post_id) do
+    %{heart: hearts, torch: torches} = reaction_counts(post_id)
+    counts = %{heart_count: hearts, torch_count: torches, comment_count: comment_count(post_id)}
+    broadcast(post_id, {:post_engagement, post_id, counts})
+  end
+
   def reacted?(user_id, post_id, kind) do
     Reaction
     |> where(user_id: ^user_id, post_id: ^post_id, kind: ^kind)
@@ -225,6 +332,8 @@ defmodule Khenes.Posts do
       Reaction
       |> where(user_id: ^user_id, post_id: ^post_id, kind: ^kind)
       |> Repo.delete_all()
+
+      Notifications.withdraw(user_id, :reaction, post_id: post_id, reaction_kind: kind)
     else
       %Reaction{}
       |> Reaction.changeset(%{user_id: user_id, post_id: post_id, kind: kind})
@@ -233,7 +342,7 @@ defmodule Khenes.Posts do
       notify_post_owner(post_id, user_id, :reaction, reaction_kind: kind)
     end
 
-    Phoenix.PubSub.broadcast(Khenes.PubSub, "post:#{post_id}", {:reaction_updated, post_id})
+    broadcast_engagement(post_id)
     :ok
   end
 
@@ -246,7 +355,9 @@ defmodule Khenes.Posts do
     |> Repo.insert()
     |> case do
       {:ok, comment} ->
-        Phoenix.PubSub.broadcast(Khenes.PubSub, "post:#{post_id}", {:comment_added, post_id})
+        comment = Repo.preload(comment, user: :profile)
+        broadcast(post_id, {:comment_added, comment})
+        broadcast_engagement(post_id)
         notify_post_owner(post_id, user_id, :comment)
         {:ok, comment}
 
@@ -268,7 +379,7 @@ defmodule Khenes.Posts do
   def list_comments(post_id) do
     Comment
     |> where(post_id: ^post_id)
-    |> order_by(asc: :inserted_at)
+    |> order_by(asc: :inserted_at, asc: :id)
     |> preload(user: :profile)
     |> Repo.all()
   end

@@ -113,6 +113,77 @@ defmodule Khenes.GatheringsTest do
     end
   end
 
+  describe "rooms" do
+    test "a room whose encoder vanished drops off the list, and comes back with the sound" do
+      {:ok, room} = Gatherings.create_gathering(user_fixture().id, %{"title" => "Cut off"})
+      :ok = Gatherings.mark_live!(room.id)
+      long_ago = DateTime.add(DateTime.utc_now(:second), -300)
+
+      Khenes.Repo.update_all(Khenes.Gatherings.Gathering, set: [started_at: long_ago])
+      assert Gatherings.list_live() == []
+
+      Khenes.Media.insert_segment!(%{gathering_id: room.id, sequence: 0, filename: "0.m4s"})
+      assert [%{title: "Cut off"}] = Gatherings.list_live()
+    end
+
+    test "a room that never went live can be thrown away, one that did cannot" do
+      user = user_fixture()
+      {:ok, room} = Gatherings.create_gathering(user.id, %{"title" => "Changed my mind"})
+      assert Gatherings.history(user.id) == []
+
+      :ok = Gatherings.discard(room)
+      assert Gatherings.get_active_for_user(user.id) == nil
+      assert Gatherings.count_for_user(user.id) == 0
+
+      {:ok, live} = Gatherings.create_gathering(user.id, %{"title" => "On air"})
+      :ok = Gatherings.mark_live!(live.id)
+      assert {:error, :used} = Gatherings.discard(live)
+      assert Gatherings.get!(live.id).status == :live
+      assert Gatherings.count_for_user(user.id) == 1
+    end
+
+    test "a host's own history has what went on air and is over, latest first" do
+      user = user_fixture()
+
+      for {title, minutes, status} <- [
+            {"Prayer", 40, :ended},
+            {"Choir", 30, :ended},
+            {"Vigil", 20, :ended},
+            {"On now", 10, :live}
+          ] do
+        {:ok, room} = Gatherings.create_gathering(user.id, %{"title" => title})
+        started_at = DateTime.add(DateTime.utc_now(:second), -minutes, :minute)
+        Khenes.Repo.update!(Ecto.Changeset.change(room, started_at: started_at, status: status))
+      end
+
+      {:ok, _never_used} = Gatherings.create_gathering(user.id, %{"title" => "Not yet"})
+
+      assert Enum.map(Gatherings.history(user.id), & &1.title) == ["Vigil", "Choir", "Prayer"]
+      assert Enum.map(Gatherings.history(user.id, 1), & &1.title) == ["Vigil"]
+      assert Gatherings.history(user_fixture().id) == []
+    end
+
+    test "renaming reaches everyone in the room, and a blank name is refused" do
+      {:ok, room} = Gatherings.create_gathering(user_fixture().id, %{"title" => "Sunady"})
+      Phoenix.PubSub.subscribe(Khenes.PubSub, "gathering:#{room.id}")
+
+      assert {:ok, %{title: "Sunday"}} = Gatherings.rename(room, "Sunday")
+      assert_receive {:gathering_renamed, "Sunday"}
+      assert {:error, _} = Gatherings.rename(room, " ")
+    end
+
+    test "ending a room keeps how it went" do
+      {:ok, room} = Gatherings.create_gathering(user_fixture().id, %{"title" => "Evening"})
+      :ok = Gatherings.mark_live!(room.id)
+
+      Khenes.Rooms.join(room.id, %{key: "a", user_id: nil, name: "Listener", avatar_url: nil})
+      Khenes.Rooms.react(room.id, :heart)
+      :ok = Gatherings.mark_ended!(room.id)
+
+      assert %{listeners: 1, peak_listeners: 1, hearts: 1, torches: 0} = Gatherings.get!(room.id)
+    end
+  end
+
   describe "get_active_for_user/1" do
     test "returns a scheduled gathering" do
       user = user_fixture()

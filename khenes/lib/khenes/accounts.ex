@@ -189,7 +189,11 @@ defmodule Khenes.Accounts do
   """
   def get_user_by_session_token(token) do
     {:ok, query} = UserToken.verify_session_token_query(token)
-    Repo.one(query)
+
+    # The profile comes along: every page shows the signed-in person's face.
+    with {user, token_inserted_at} <- Repo.one(query) do
+      {Repo.preload(user, :profile), token_inserted_at}
+    end
   end
 
   @doc """

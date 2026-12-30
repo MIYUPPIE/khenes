@@ -24,11 +24,22 @@ defmodule Khenes.BrandTest do
 
   test "every brand asset the app links to exists" do
     for asset <-
-          ~w(favicon.ico fonts/inter-latin-wght-normal.woff2 fonts/newsreader-latin-wght-normal.woff2 images/icons/icon-192.png
-                    images/icons/icon-512.png images/icons/icon-maskable-512.png
-                    images/icons/apple-touch-icon.png) do
+          ~w(favicon.ico images/logo.svg fonts/inter-latin-wght-normal.woff2
+             fonts/newsreader-latin-wght-normal.woff2 images/icons/icon-192.png
+             images/icons/icon-512.png images/icons/icon-maskable-512.png
+             images/icons/apple-touch-icon.png images/icons/tab.png) do
       assert File.regular?(Path.join("priv/static", asset)), asset
     end
+  end
+
+  test "the logo is one drawing in its own red, with the tagline apart from it" do
+    svg = File.read!("priv/static/images/logo.svg")
+
+    assert ["mark", "word", "tagline"] ==
+             ~r/id="(\w+)"/ |> Regex.scan(svg) |> Enum.map(&Enum.at(&1, 1))
+
+    assert svg =~ "#ed1f24"
+    assert File.read!("assets/css/app.css") =~ "--brand: #ed1f24;"
   end
 
   # Binary files are skipped: compressed image bytes can spell anything.

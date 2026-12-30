@@ -10,6 +10,9 @@ defmodule Khenes.Notifications do
   Nobody gets notified about their own action (commenting on or
   reacting to your own post, etc.) — `notify/4` is a no-op when the
   actor is the recipient.
+
+  `{:notifications_changed, user_id}` goes out on the same topic when the
+  unread count drops, because the inbox was read or a reaction was taken back.
   """
 
   import Ecto.Query
@@ -54,6 +57,56 @@ defmodule Khenes.Notifications do
     end
   end
 
+  @doc """
+  Takes back what `actor_id` caused, for a heart that was removed again. Without
+  this, tapping twice would leave a notification for something that never was.
+  """
+  def withdraw(actor_id, type, opts) do
+    {_, recipients} =
+      Notification
+      |> where(actor_id: ^actor_id, type: ^type)
+      |> where(^opts)
+      |> select([n], n.recipient_id)
+      |> Repo.delete_all()
+
+    recipients |> Enum.uniq() |> Enum.each(&changed/1)
+  end
+
+  defp changed(user_id) do
+    Phoenix.PubSub.broadcast(
+      Khenes.PubSub,
+      "user:#{user_id}:notifications",
+      {:notifications_changed, user_id}
+    )
+  end
+
+  @doc """
+  Folds repeats together, newest first: three hearts on one post in one day are
+  one entry with three people. Clings stay separate, each can be answered.
+  """
+  def group(notifications) do
+    notifications
+    |> Enum.group_by(&group_key/1)
+    |> Enum.map(fn {_key, [latest | _] = same} ->
+      %{
+        id: latest.id,
+        type: latest.type,
+        reaction_kind: latest.reaction_kind,
+        post: latest.post,
+        gathering: latest.gathering,
+        actors: same |> Enum.map(& &1.actor) |> Enum.reject(&is_nil/1) |> Enum.uniq_by(& &1.id),
+        unread?: Enum.any?(same, &is_nil(&1.read_at)),
+        inserted_at: latest.inserted_at
+      }
+    end)
+    |> Enum.sort_by(& &1.inserted_at, {:desc, DateTime})
+  end
+
+  defp group_key(%{type: type} = n) when type in [:reaction, :comment],
+    do: {type, n.reaction_kind, n.post_id, DateTime.to_date(n.inserted_at)}
+
+  defp group_key(n), do: n.id
+
   @doc "Most recent notifications addressed to `user_id`, newest first."
   def list_for_user(user_id, opts \\ []) do
     limit = Keyword.get(opts, :limit, 50)
@@ -62,7 +115,7 @@ defmodule Khenes.Notifications do
     |> where(recipient_id: ^user_id)
     |> order_by(desc: :inserted_at)
     |> limit(^limit)
-    |> preload(actor: :profile)
+    |> preload([:post, :gathering, actor: :profile])
     |> Repo.all()
   end
 
@@ -80,6 +133,7 @@ defmodule Khenes.Notifications do
       |> where([n], n.recipient_id == ^user_id and is_nil(n.read_at))
       |> Repo.update_all(set: [read_at: DateTime.utc_now(:second)])
 
+    if count > 0, do: changed(user_id)
     count
   end
 end

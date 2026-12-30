@@ -25,6 +25,17 @@ defmodule Khenes.Posts.Storage do
     {:ok, "/uploads/#{key}"}
   end
 
+  @doc "Removes a file `put/3` stored. A file that is already gone is not an error."
+  def delete("/uploads/" <> key), do: local_dir() |> Path.join(key) |> File.rm()
+
+  def delete(url) do
+    with bucket when is_binary(bucket) <- Application.get_env(:khenes, :uploads_bucket),
+         base = Application.fetch_env!(:khenes, :cdn_base_url) <> "/",
+         true <- String.starts_with?(url, base) do
+      bucket |> ExAws.S3.delete_object(String.replace_prefix(url, base, "")) |> ExAws.request()
+    end
+  end
+
   # Test env points this at a scratch dir (see config/test.exs) so test runs
   # don't leave real files under priv/static/uploads.
   defp local_dir do

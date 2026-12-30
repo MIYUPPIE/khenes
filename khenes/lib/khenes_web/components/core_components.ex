@@ -65,7 +65,7 @@ defmodule KhenesWeb.CoreComponents do
       phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
       role="alert"
       class={[
-        "flex items-start gap-3 rounded-lg border p-4 text-sm cursor-pointer bg-surface",
+        "flex items-start gap-3 rounded-lg border p-4 text-sm cursor-pointer bg-surface pointer-events-auto",
         @kind == :info && "border-rule-strong",
         @kind == :error && "border-red"
       ]}
@@ -305,25 +305,30 @@ defmodule KhenesWeb.CoreComponents do
     """
   end
 
+  # The drawing is traced from the original in assets/LOGO; this file is the only
+  # copy of it (scripts/build_brand.py makes the icons from the original).
+  @logo_file "priv/static/images/logo.svg"
+  @external_resource @logo_file
+  @logo ~r/id="(\w+)"[^>]* d="([^"]+)"/
+        |> Regex.scan(File.read!(@logo_file), capture: :all_but_first)
+        |> Map.new(&List.to_tuple/1)
+
   @doc """
-  The Khenes lockup: the K mark and the wordmark. The mark is inline so it
-  takes the theme's red. Its paths match `assets/LOGO/khenes-mark.svg`.
+  The Khenes logo: two people holding on to each other, and the name. With
+  `tagline`, also "the gathering place"; it is only legible from about 4rem high.
+  Red on any theme, and the tagline takes the colour of the text around it.
   """
-  attr :class, :any, default: nil
+  attr :class, :any, default: "h-8"
+  attr :tagline, :boolean, default: false
 
   def logo(assigns) do
+    assigns = assign(assigns, :shape, @logo)
+
     ~H"""
-    <span class={["flex items-center gap-2 text-ink", @class]}>
-      <svg viewBox="160 80 690 840" class="h-5 w-auto fill-red" aria-hidden="true">
-        <rect x="160" y="80" width="190" height="840" />
-        <path d="M390 340 C540 340 640 240 640 80 L850 80 C850 350 660 482 390 482 Z" />
-        <path
-          d="M390 340 C540 340 640 240 640 80 L850 80 C850 350 660 482 390 482 Z"
-          transform="matrix(1 0 0 -1 0 1000)"
-        />
-      </svg>
-      <span class="font-serif text-2xl font-semibold leading-none">Khenes</span>
-    </span>
+    <svg viewBox="0 0 2667 999" class={["w-auto", @class]} role="img" aria-label="Khenes">
+      <g class="fill-brand"><path d={@shape["mark"]} /><path d={@shape["word"]} /></g>
+      <path :if={@tagline} d={@shape["tagline"]} class="fill-current" />
+    </svg>
     """
   end
 
@@ -457,21 +462,20 @@ defmodule KhenesWeb.CoreComponents do
   def show(js \\ %JS{}, selector) do
     JS.show(js,
       to: selector,
-      time: 300,
+      time: 150,
       transition:
-        {"transition-all ease-out duration-300",
-         "opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95",
-         "opacity-100 translate-y-0 sm:scale-100"}
+        {"transition-all ease-out duration-150", "opacity-0 -translate-y-2",
+         "opacity-100 translate-y-0"}
     )
   end
 
   def hide(js \\ %JS{}, selector) do
     JS.hide(js,
       to: selector,
-      time: 200,
+      time: 150,
       transition:
-        {"transition-all ease-in duration-200", "opacity-100 translate-y-0 sm:scale-100",
-         "opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"}
+        {"transition-all ease-in duration-150", "opacity-100 translate-y-0",
+         "opacity-0 -translate-y-2"}
     )
   end
 

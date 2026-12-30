@@ -64,9 +64,27 @@ defmodule Khenes.Recordings do
 
   def get!(id), do: Repo.get!(Recording, id)
 
-  def active_for(user_id, gathering_id) do
+  @doc """
+  The latest copy `user_id` made of a Gathering, however far it has got: still
+  recording, being prepared, or ready to download. One that failed is left out.
+  """
+  def latest_for(user_id, gathering_id) do
     Recording
-    |> where(user_id: ^user_id, gathering_id: ^gathering_id, status: :recording)
+    |> where([r], r.user_id == ^user_id and r.gathering_id == ^gathering_id)
+    |> where([r], r.status != :failed)
+    |> order_by(desc: :inserted_at, desc: :start_seq)
+    |> limit(1)
     |> Repo.one()
+  end
+
+  @doc """
+  The room has ended, so every copy still being made ends with it. Otherwise
+  whoever never pressed Stop would never get theirs.
+  """
+  def finish_all(gathering_id) do
+    Recording
+    |> where(gathering_id: ^gathering_id, status: :recording)
+    |> Repo.all()
+    |> Enum.each(&stop_recording/1)
   end
 end

@@ -1,0 +1,31 @@
+defmodule KhenesWeb.NotificationText do
+  @moduledoc """
+  What a notification says and where it leads, the same in the inbox and in the
+  message that pops up when it arrives. Takes a notification or an entry from
+  `Khenes.Notifications.group/1`.
+  """
+
+  use Phoenix.VerifiedRoutes,
+    endpoint: KhenesWeb.Endpoint,
+    router: KhenesWeb.Router,
+    statics: KhenesWeb.static_paths()
+
+  @doc "What happened, to follow someone's name."
+  def message(%{type: :cling}), do: "clings to you now"
+  def message(%{type: :comment}), do: "commented on your post"
+  def message(%{type: :reaction, reaction_kind: :torch}), do: "gave your post a torch"
+  def message(%{type: :reaction}), do: "hearted your post"
+  def message(%{type: :gathering_live}), do: "is live"
+  def message(%{type: :transcript_ready}), do: "The transcript of your Gathering is ready"
+
+  def icon(%{type: :cling}), do: "hero-user-plus"
+  def icon(%{type: :comment}), do: "hero-chat-bubble-left"
+  def icon(%{type: :reaction, reaction_kind: :torch}), do: "hero-fire"
+  def icon(%{type: :reaction}), do: "hero-heart"
+  def icon(%{type: :gathering_live}), do: "hero-signal"
+  def icon(%{type: :transcript_ready}), do: "hero-document-text"
+
+  def path(%{type: :cling, actor_id: id}), do: ~p"/profile/#{id}"
+  def path(%{type: type, post_id: id}) when type in [:comment, :reaction], do: ~p"/posts/#{id}"
+  def path(%{gathering_id: id}), do: ~p"/gatherings/#{id}"
+end

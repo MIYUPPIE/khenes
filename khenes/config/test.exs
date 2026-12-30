@@ -59,6 +59,8 @@ config :khenes, Oban, testing: :manual
 # against a stub; they skip themselves at runtime if that setup script
 # hasn't been run on this machine.
 config :khenes, :start_whisper_server, false
+# The pages still show what a server with captions shows.
+config :khenes, :assume_captions, true
 whisper_dir_test = Path.expand("../priv/whisper", __DIR__)
 
 config :khenes,

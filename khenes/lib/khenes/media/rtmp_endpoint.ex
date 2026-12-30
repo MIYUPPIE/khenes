@@ -40,6 +40,25 @@ defmodule Khenes.Media.RTMPEndpoint do
     end
   end
 
+  @doc """
+  Hangs up on an encoder. Its connection closes, and the pipeline sees the same
+  end of stream as when an encoder hangs up itself.
+
+  membrane_rtmp_plugin has no call for this. Closing the socket from our side
+  would go unnoticed by the process that reads it (Erlang only reports a close
+  made by the other end), so that process is told as well.
+  """
+  @spec hang_up(pid()) :: :ok
+  def hang_up(client_ref) do
+    %{socket: socket} = :sys.get_state(client_ref)
+    :gen_tcp.shutdown(socket, :read_write)
+    send(client_ref, {:tcp_closed, socket})
+    :ok
+  catch
+    # It has already gone.
+    :exit, _ -> :ok
+  end
+
   # membrane_rtmp_plugin 0.29.5's `client_behaviour_spec` has no "reject"
   # case: whatever handle_new_client/3 returns is treated as a handler
   # module (or `{module, opts}`) and gets `handler_module.handle_init/1`

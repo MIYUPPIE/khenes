@@ -70,4 +70,57 @@ defmodule Khenes.Media.GatheringPipelineTest do
       assert Gatherings.get!(gathering.id).status == :live
     end
   end
+
+  # The rest of an ending needs a real encoder and is checked in a browser:
+  # scripts/browser/studio.mjs measures the recording against the time on air.
+  describe "how long a Gathering was on the air" do
+    setup do
+      {:ok, gathering} = Gatherings.create_gathering(user_fixture().id, %{"title" => "Prayer"})
+      Gatherings.mark_live!(gathering.id)
+      gone = spawn(fn -> :ok end)
+
+      %{
+        gathering: gathering,
+        state: %{gathering_id: gathering.id, client_ref: gone, stopped_at: nil}
+      }
+    end
+
+    test "until End was pressed, not until the last words were written", context do
+      %{gathering: gathering, state: state} = context
+      assert {[reply: :ok], state} = GatheringPipeline.handle_call(:stop_broadcast, %{}, state)
+      pressed = state.stopped_at
+      assert %DateTime{} = pressed
+
+      # Pressed again in another tab: the first one counts.
+      earlier = DateTime.add(pressed, -5)
+
+      {_, state} =
+        GatheringPipeline.handle_call(:stop_broadcast, %{}, %{state | stopped_at: earlier})
+
+      assert state.stopped_at == earlier
+
+      assert {[terminate: :normal], _} =
+               GatheringPipeline.handle_child_notification(:end_of_stream, :hls, %{}, state)
+
+      assert %{status: :ended, ended_at: ^earlier} = Gatherings.get!(gathering.id)
+    end
+
+    test "until they were last heard, when their connection never came back", context do
+      %{gathering: gathering, state: state} = context
+      heard = DateTime.add(DateTime.utc_now(:second), -60)
+      {[], state} = GatheringPipeline.handle_info({:off_air_since, heard}, %{}, state)
+      GatheringPipeline.handle_child_notification(:end_of_stream, :hls, %{}, state)
+      assert Gatherings.get!(gathering.id).ended_at == heard
+    end
+
+    test "an ending that hangs is cut short, with everyone's copy", context do
+      %{gathering: gathering, state: state} = context
+      listener = user_fixture()
+      {:ok, copy} = Khenes.Recordings.record_from_start(listener.id, gathering.id)
+
+      assert {[terminate: :normal], _} = GatheringPipeline.handle_info(:goodbye, %{}, state)
+      assert Gatherings.get!(gathering.id).status == :ended
+      assert Khenes.Recordings.get!(copy.id).status == :processing
+    end
+  end
 end

@@ -1,7 +1,8 @@
 /* Khenes design system: editorial, flat, one red.
    Surfaces are solid colour, separation is a 1px rule, type does the work.
    No gradients, blur, glow, side stripes or entrance animations; the
-   design test (test/khenes_web/design_test.exs) enforces that. */
+   design test (test/khenes_web/design_test.exs) enforces that. What moves,
+   moves in assets/js/ui/motion.mjs. */
 
 @import "tailwindcss" source(none);
 @import "../../_build/dev/phoenix-colocated/khenes/colocated.css" layer(utilities);
@@ -60,10 +61,10 @@
   --ink: #171412;
   --ink-2: #57514a;
   --ink-3: #78716a;
-  --red: #9b0f0f;
-  --red-hover: #7f0b0b;
+  --red: #d91116;
+  --red-hover: #b80e12;
   --on-red: #ffffff;
-  --red-wash: #f7e9e7;
+  --red-wash: #fdecec;
   --ok: #1c6b45;
 }
 
@@ -77,12 +78,31 @@
   --ink: #f1eee9;
   --ink-2: #bdb7af;
   --ink-3: #948e86;
-  --red: #ee6a5f;
-  --red-hover: #f4857c;
+  --red: #f74549;
+  --red-hover: #fb6a6d;
   --on-red: #1d0503;
-  --red-wash: #32191a;
+  --red-wash: #33181a;
   --ok: #6fc69a;
 }
+
+/* The logo's own red, the same on both themes. --red is the same hue, darkened
+   or lightened just enough to be read as small text on its theme. */
+:root { --brand: #ed1f24; }
+
+/* Heights of what is fixed to the edges of the screen, so that nothing hides
+   behind it. The dock and the "on air" strip are there only when needed. */
+:root {
+  --masthead: 3.5rem;
+  --tabbar: 0rem;
+  --dock: 0rem;
+  --air: 0rem;
+  --floor: calc(var(--tabbar) + var(--dock) + var(--air));
+}
+@media (max-width: 47.99rem) {
+  :root { --tabbar: calc(3.5rem + env(safe-area-inset-bottom)); }
+}
+:root[data-docked] { --dock: 4rem; }
+:root[data-on-air]:not(:has(#studio)) { --air: 3rem; }
 
 @theme inline {
   --color-paper: var(--paper);
@@ -93,6 +113,7 @@
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
+  --color-brand: var(--brand);
   --color-red: var(--red);
   --color-on-red: var(--on-red);
   --color-red-wash: var(--red-wash);
@@ -115,14 +136,30 @@
     color: var(--ink);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    padding-bottom: var(--floor);
   }
+  html { overflow-y: scroll; scroll-padding-top: calc(var(--masthead) + 1.5rem); }
+  button, summary, label:has(input, select) { touch-action: manipulation; }
   ::selection { background: var(--red); color: var(--on-red); }
   :focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
 }
 
 /* Outside the layers on purpose: the icon utilities set display themselves. */
-[data-theme="khenes"] .theme-icon-sun,
-[data-theme="khenes-light"] .theme-icon-moon { display: none; }
+[data-theme="khenes"] .if-light,
+[data-theme="khenes-light"] .if-dark,
+[aria-pressed="true"] .when-off,
+[aria-pressed="false"] .when-on,
+[data-copied] > .when-idle,
+[data-copy]:not([data-copied]) > .when-copied,
+:root:not([data-muted]) .when-muted,
+:root:not([data-lost]) .when-lost,
+:root[data-lost] .unless-lost,
+:not([data-behind]) > * > .if-behind,
+:root:not([data-unread]) .unread,
+:root:has(#studio) .dock-air { display: none; }
+
+/* A new page fades in over the old one (app.js). */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 140ms; }
 
 /* ── Components ───────────────────────────────────────────────────── */
 
@@ -171,7 +208,8 @@
     transition: background-color 120ms, border-color 120ms, color 120ms;
   }
   .btn:hover { border-color: var(--ink); }
-  .btn:disabled, .btn.phx-submit-loading { opacity: 0.55; cursor: wait; }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled, .btn.phx-submit-loading, .btn.phx-click-loading { opacity: 0.55; cursor: wait; }
   .btn-primary { background: var(--red); border-color: var(--red); color: var(--on-red); }
   .btn-primary:hover { background: var(--red-hover); border-color: var(--red-hover); }
   .btn-quiet { border-color: transparent; color: var(--ink-2); }
@@ -179,6 +217,13 @@
   .btn-sm { min-height: 2.125rem; padding: 0 0.875rem; font-size: 0.8125rem; }
   .btn-lg { min-height: 3rem; padding: 0 1.5rem; font-size: 0.9375rem; }
   .btn-icon { min-height: 2.25rem; width: 2.25rem; padding: 0; }
+  .btn-icon-lg { flex: none; min-height: 2.75rem; width: 2.75rem; padding: 0; }
+  .btn-round { border-radius: 999px; }
+  .btn[aria-pressed="true"] { border-color: var(--red); background: var(--red-wash); color: var(--red); }
+  /* Cling: loud until it is done, quiet afterwards. */
+  .btn-cling[aria-pressed="false"] { border-color: var(--red); background: var(--red); color: var(--on-red); }
+  .btn-cling[aria-pressed="false"]:hover { border-color: var(--red-hover); background: var(--red-hover); }
+  .btn-cling[aria-pressed="true"] { border-color: var(--rule-strong); background: transparent; color: var(--ink-2); }
 
   .link {
     color: var(--red);
@@ -203,7 +248,55 @@
   .field:focus { outline: 2px solid var(--red); outline-offset: -1px; border-color: var(--red); }
   .field[readonly] { background: var(--sunken); }
   .field-error { border-color: var(--red); }
+  [data-secret]:not([data-shown]) { -webkit-text-security: disc; }
   textarea.field { line-height: 1.6; resize: vertical; }
+
+  /* a page title you type yourself */
+  .field-title {
+    width: 100%;
+    padding: 0.25rem 0 0.75rem;
+    border-bottom: 2px solid var(--rule-strong);
+    background: transparent;
+    font-family: var(--font-serif);
+    font-size: clamp(1.75rem, 1.4rem + 1.6vw, 2.5rem);
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+  }
+  .field-title::placeholder { color: var(--ink-3); }
+  .field-title:focus { outline: none; border-bottom-color: var(--red); }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    min-height: 2.25rem;
+    padding: 0 0.875rem;
+    border: 1px solid var(--rule-strong);
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .chip:hover { border-color: var(--ink); color: var(--ink); }
+  .chip[aria-pressed="true"], .chip[aria-current] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+
+  /* one of a few, with a line about what it does */
+  .choice {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    font-size: 0.875rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .choice:hover { border-color: var(--ink); }
+  .choice[aria-pressed="true"] { border-color: var(--red); background: var(--red-wash); }
+  .choice[aria-pressed="true"] .meta { color: var(--ink-2); }
 
   .switch {
     appearance: none;
@@ -267,6 +360,85 @@
   }
   .note-alert { border-color: var(--red); background: var(--red-wash); color: var(--ink); }
 
+  .disclosure { border-top: 1px solid var(--rule); }
+  .disclosure > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.875rem 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    list-style: none;
+    cursor: pointer;
+  }
+  .disclosure > summary::-webkit-details-marker { display: none; }
+  .disclosure > summary::after {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-right: 0.25rem;
+    border: solid var(--ink-3);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg) translate(-2px, -2px);
+  }
+  .disclosure[open] > summary::after { transform: rotate(225deg) translate(-2px, -2px); }
+
+  .dialog {
+    width: min(34rem, 100vw - 2rem);
+    max-width: none;
+    max-height: min(44rem, 100dvh - 4rem);
+    margin: auto;
+    padding: 1.5rem;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    overscroll-behavior: contain;
+  }
+  .dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+  @media (max-width: 39.99rem) {
+    .dialog {
+      width: 100%;
+      max-height: 88dvh;
+      margin: auto 0 0;
+      padding: 1.25rem 1.25rem calc(1.25rem + env(safe-area-inset-bottom));
+      border-width: 1px 0 0;
+      border-radius: 14px 14px 0 0;
+    }
+  }
+
+  details[data-menu] { position: relative; }
+  details[data-menu] > summary { list-style: none; cursor: pointer; }
+  details[data-menu] > summary::-webkit-details-marker { display: none; }
+  .menu {
+    position: absolute;
+    top: calc(100% + 0.5rem);
+    right: 0;
+    z-index: 40;
+    width: max-content;
+    min-width: 12rem;
+    padding: 0.375rem;
+    border: 1px solid var(--rule-strong);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .menu hr { margin: 0.375rem; border-color: var(--rule); }
+  .menu-item {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0 0.75rem;
+    border-radius: 5px;
+    font-size: 0.875rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .menu-item:hover { background: var(--sunken); }
+
   /* status */
   .live {
     display: inline-flex;
@@ -283,7 +455,18 @@
     border-radius: 999px;
     background: var(--red);
   }
-  .count {
+  .tag {
+    display: inline-block;
+    margin: 0 0.125rem;
+    padding: 0 0.3125rem;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--red);
+  }
+  .unread {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -297,6 +480,14 @@
     font-weight: 700;
     line-height: 1;
   }
+  .unread::after { content: var(--unread); }
+
+  /* people, overlapping */
+  .faces { display: flex; }
+  .faces > * + * { margin-left: -0.5rem; }
+  .faces .avatar { border: 2px solid var(--paper); }
+  .avatar { container-type: inline-size; }
+  .avatar-initial { font-size: 44cqw; line-height: 1; }
 
   /* underline tabs, for both patch links and JS-driven buttons */
   .tabs { display: flex; gap: 1.5rem; border-bottom: 1px solid var(--rule); }
@@ -325,6 +516,7 @@
     color: var(--ink-2);
     cursor: pointer;
   }
+  .react [data-icon] { display: inline-flex; }
   .react:hover { background: var(--sunken); color: var(--ink); }
   .react[aria-pressed="true"] { background: var(--red-wash); color: var(--red); }
 
@@ -354,10 +546,139 @@
     color: var(--ink-3);
   }
   .tabbar-link[aria-current="page"] { color: var(--red); }
+  .tabbar-go {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 999px;
+    background: var(--red);
+    color: var(--on-red);
+  }
 
   .empty {
     padding: 3.5rem 0;
     border-bottom: 1px solid var(--rule);
   }
   .empty p { max-width: 26rem; margin-top: 0.5rem; color: var(--ink-2); line-height: 1.6; }
+
+  /* ── Playing ──────────────────────────────────────────────────────
+     JavaScript sets data-state on whatever holds a track, and --at (0 to 1)
+     for how far through it is. */
+  .play {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 999px;
+    background: var(--red);
+    color: var(--on-red);
+    cursor: pointer;
+    transition: background-color 120ms;
+  }
+  .play:hover { background: var(--red-hover); }
+  .play:active { transform: scale(0.96); }
+  .play [class*="hero-play"] { transform: translateX(6%); }
+  .play-sm { width: 2.25rem; height: 2.25rem; }
+  .play-lg { width: 4.5rem; height: 4.5rem; }
+  [data-state="loading"] > .play, [data-state="loading"] :not([data-state]) > .play { opacity: 0.6; }
+
+  /* a line of text for each state the player can be in */
+  .state-idle, .state-loading, .state-playing, .state-paused, .state-failed { display: none; }
+  [data-state="idle"] .state-idle, [data-state="loading"] .state-loading,
+  [data-state="playing"] .state-playing, [data-state="paused"] .state-paused,
+  [data-state="ended"] .state-idle, [data-state="failed"] .state-failed { display: inline; }
+
+  [data-scrub] { cursor: pointer; touch-action: pan-y; }
+  .wave { position: relative; width: 100%; }
+  .wave svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--rule-strong); }
+  .wave .wave-played { fill: var(--red); clip-path: inset(0 calc(100% - var(--at, 0) * 100%) 0 0); }
+  .line { position: relative; width: 100%; height: 1.5rem; }
+  .line::before, .line-played {
+    content: "";
+    position: absolute;
+    inset: calc(50% - 2px) 0;
+    border-radius: 2px;
+    background: var(--rule-strong);
+  }
+  .line-played { background: var(--red); transform: scaleX(var(--at, 0)); transform-origin: left; }
+
+  .line-text { display: block; width: 100%; padding: 0.375rem 0; text-align: left; cursor: pointer; }
+  .line-text[aria-current] { color: var(--red); }
+
+  /* photo sets: the browser does the swiping */
+  [data-slides] { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  [data-slides] > * { flex: 0 0 100%; scroll-snap-align: center; }
+  [data-dot] { width: 0.375rem; height: 0.375rem; border-radius: 999px; background: rgb(255 255 255 / 0.45); }
+  [data-dot][data-on] { background: #fff; }
+
+  /* what stays at the bottom while pages change */
+  .dock { position: fixed; inset: auto 0 var(--tabbar); z-index: 35; }
+  .dock-player { position: relative; height: 4rem; border-top: 1px solid var(--rule); background: var(--surface); }
+  /* on a phone there is only room for how far it has got */
+  .dock-progress {
+    position: absolute;
+    inset: -2px 0 auto;
+    height: 3px;
+    background: var(--red);
+    transform: scaleX(var(--at, 0));
+    transform-origin: left;
+  }
+  .dock-air { height: 3rem; background: var(--red); color: var(--on-red); }
+
+  .toasts {
+    position: fixed;
+    right: 1rem;
+    bottom: calc(var(--floor) + 1rem);
+    z-index: 50;
+    display: grid;
+    gap: 0.5rem;
+    width: min(24rem, 100vw - 2rem);
+    pointer-events: none;
+  }
+  .toast {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid var(--rule-strong);
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 0.875rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    pointer-events: auto;
+  }
+
+  /* ── Live rooms ───────────────────────────────────────────────────── */
+  .air { background: var(--red); color: var(--on-red); }
+  .air .btn, .dock-air .btn { border-color: currentColor; color: inherit; }
+  .air .btn:hover, .dock-air .btn:hover, .air .btn[aria-pressed="true"], .dock-air .btn[aria-pressed="true"] {
+    background: var(--on-red);
+    color: var(--red);
+  }
+  .air :focus-visible, .dock-air :focus-visible { outline-color: var(--on-red); }
+
+  /* a level: bars that fill from the left, red where it is too loud */
+  .meter { display: flex; gap: 3px; height: 3.25rem; }
+  .meter > span { flex: 1; border-radius: 1px; background: var(--rule); }
+  .meter > [data-on] { background: var(--ink); }
+  .meter > [data-on]:nth-child(n + 23) { background: var(--red); }
+  .meter-scale { display: grid; grid-template-columns: 40% 1fr auto; font-size: 0.75rem; color: var(--ink-3); }
+
+  /* the room's own sound, drawn as it is heard */
+  .bars { display: flex; align-items: center; gap: 3px; height: 4.5rem; }
+  .bars > span { flex: 1; height: 100%; border-radius: 1px; background: var(--red); transform: scaleY(0.06); }
+
+  .rising {
+    position: absolute;
+    bottom: 0;
+    width: 1.5rem;
+    height: 1.5rem;
+    color: var(--red);
+    pointer-events: none;
+  }
 }

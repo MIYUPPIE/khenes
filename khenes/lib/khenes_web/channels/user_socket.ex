@@ -9,7 +9,9 @@ defmodule KhenesWeb.UserSocket do
 
   channel "broadcast:*", KhenesWeb.BroadcastChannel
 
-  @max_token_age :timer.hours(1)
+  # Long enough for the longest service: a host whose connection drops comes back
+  # with the token they started with. It opens one Gathering, until that is over.
+  @max_token_age 24 * 60 * 60
 
   @impl true
   def connect(%{"token" => token}, socket, _connect_info) do

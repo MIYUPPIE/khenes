@@ -201,8 +201,9 @@ defmodule Khenes.PostsTest do
       Phoenix.PubSub.subscribe(Khenes.PubSub, "post:#{post.id}")
       :ok = Posts.toggle_reaction(reactor.id, post.id, :heart)
 
-      assert_receive {:reaction_updated, post_id}
+      assert_receive {:post_engagement, post_id, counts}
       assert post_id == post.id
+      assert counts == %{heart_count: 1, torch_count: 0, comment_count: 0}
     end
 
     test "reaction_summary_for/2 batches counts and the viewer's own reactions for many posts" do
@@ -264,15 +265,16 @@ defmodule Khenes.PostsTest do
       assert notification.post_id == post.id
     end
 
-    test "toggle_reaction does not notify again when a reaction is removed" do
+    test "taking a reaction back takes its notification back" do
       author = user_fixture()
       reactor = user_fixture()
       {:ok, post} = Posts.create_tiding(author.id, %{"body" => "react to me"})
 
+      :ok = Posts.toggle_reaction(reactor.id, post.id, :torch)
       :ok = Posts.toggle_reaction(reactor.id, post.id, :heart)
       :ok = Posts.toggle_reaction(reactor.id, post.id, :heart)
 
-      assert length(Notifications.list_for_user(author.id)) == 1
+      assert [%{reaction_kind: :torch}] = Notifications.list_for_user(author.id)
     end
 
     test "reacting to your own post does not notify you" do
@@ -304,8 +306,10 @@ defmodule Khenes.PostsTest do
       Phoenix.PubSub.subscribe(Khenes.PubSub, "post:#{post.id}")
       assert {:ok, _comment} = Posts.add_comment(commenter.id, post.id, "Amen!")
 
-      assert_receive {:comment_added, post_id}
-      assert post_id == post.id
+      assert_receive {:comment_added, comment}
+      assert comment.post_id == post.id
+      assert comment.user.profile.display_name
+      assert_receive {:post_engagement, _, %{comment_count: 1}}
     end
 
     test "comment_count/1 counts comments on a single post" do
@@ -354,6 +358,137 @@ defmodule Khenes.PostsTest do
       {:ok, _comment} = Posts.add_comment(author.id, post.id, "talking to myself")
 
       assert Notifications.list_for_user(author.id) == []
+    end
+  end
+
+  describe "list_feed/2" do
+    test "pages through posts without repeats, even when they share a second" do
+      user = user_fixture()
+
+      written =
+        for n <- 1..7 do
+          {:ok, post} = Posts.create_tiding(user.id, %{"body" => "Tiding #{n}"})
+          post.id
+        end
+
+      source = Posts.feed_source(user.id)
+      assert source == {:people, [user.id]}
+
+      first = Posts.list_feed(source, limit: 3)
+      # someone posts while you are reading: the next page does not shift
+      {:ok, late} = Posts.create_tiding(user.id, %{"body" => "Late"})
+      second = Posts.list_feed(source, limit: 3, after: List.last(first))
+      third = Posts.list_feed(source, limit: 3, after: List.last(second))
+
+      seen = Enum.map(first ++ second ++ third, & &1.id) -- [late.id]
+      assert Enum.sort(seen) == Enum.sort(written)
+      assert Posts.list_feed(source, limit: 3, after: List.last(third)) == []
+    end
+
+    test "a visitor and someone with a quiet circle see everyone" do
+      {:ok, _} = Posts.create_tiding(user_fixture().id, %{"body" => "Hello"})
+      assert Posts.feed_source(nil) == :everyone
+      assert Posts.feed_source(user_fixture().id) == :everyone
+      assert [%{body: "Hello"}] = Posts.list_feed(:everyone)
+    end
+  end
+
+  describe "engagement_for/2" do
+    test "adds the comment count to the reactions" do
+      [author, reader] = [user_fixture(), user_fixture()]
+      {:ok, post} = Posts.create_tiding(author.id, %{"body" => "Hello"})
+      {:ok, _} = Posts.add_comment(reader.id, post.id, "Hi")
+      :ok = Posts.toggle_reaction(reader.id, post.id, :torch)
+
+      assert Posts.engagement_for([post.id], reader.id)[post.id] == %{
+               heart_count: 0,
+               torch_count: 1,
+               hearted?: false,
+               torched?: true,
+               comment_count: 1
+             }
+    end
+  end
+
+  describe "delete_post/2" do
+    test "removes the post, its files and everything attached, and says so" do
+      [author, reader] = [user_fixture(), user_fixture()]
+
+      {:ok, url} =
+        Khenes.Posts.Storage.put(__ENV__.file, "test/#{Ecto.UUID.generate()}.jpg", "image/jpeg")
+
+      "/uploads/" <> key = url
+      on_disk = Path.join(Application.fetch_env!(:khenes, :uploads_local_dir), key)
+      assert File.exists?(on_disk)
+
+      {:ok, post} =
+        Posts.create_image_post(author.id, %{"title" => "Photo"}, [%{url: url, byte_size: 1}])
+
+      {:ok, _} = Posts.add_comment(reader.id, post.id, "Hi")
+      Phoenix.PubSub.subscribe(Khenes.PubSub, "post:#{post.id}")
+
+      assert {:ok, _} = Posts.delete_post(author.id, post.id)
+      assert_receive {:post_deleted, id}
+      assert id == post.id
+      refute File.exists?(on_disk)
+      assert Posts.list_for_user(author.id) == []
+      assert Notifications.list_for_user(author.id) == []
+    end
+
+    test "is only for the author" do
+      {:ok, post} = Posts.create_tiding(user_fixture().id, %{"body" => "Mine"})
+      assert {:error, :not_found} = Posts.delete_post(user_fixture().id, post.id)
+      assert Posts.get_post!(post.id)
+    end
+  end
+
+  describe "voice tidings" do
+    @describetag :tmp_dir
+
+    test "a browser recording becomes an m4a with a length and a waveform", %{tmp_dir: dir} do
+      webm = Path.join(dir, "voice.webm")
+
+      {_, 0} =
+        System.cmd(
+          "ffmpeg",
+          ~w(-y -loglevel error -f lavfi -i sine=300:d=2 -c:a libopus) ++ [webm]
+        )
+
+      user = user_fixture()
+      assert {:ok, post} = Posts.create_voice_post(user.id, %{"title" => "Morning"}, webm)
+      assert %{kind: :audio, title: "Morning", waveform: [_ | _]} = post
+      assert_in_delta post.duration_ms, 2_000, 150
+
+      [%{media: [%{url: "/media/voices/" <> _ = url, byte_size: bytes}]}] =
+        Posts.list_for_user(user.id)
+
+      assert bytes > 0
+      assert File.exists?(Khenes.Media.Storage.readable(url))
+
+      {:ok, _} = Posts.delete_post(user.id, post.id)
+      refute File.exists?(Khenes.Media.Storage.readable(url))
+    end
+
+    test "noise that is not a recording is refused", %{tmp_dir: dir} do
+      junk = Path.join(dir, "junk.webm")
+      File.write!(junk, "not sound")
+      assert {:error, :unreadable} = Posts.create_voice_post(user_fixture().id, %{}, junk)
+    end
+  end
+
+  describe "recordings around a post" do
+    test "more_audio_from offers the author's other recordings, not this one" do
+      author = user_fixture()
+
+      audio = fn title ->
+        Posts.create_audio_post(author.id, %{"title" => title}, %{url: "/a"})
+      end
+
+      {:ok, first} = audio.("First")
+      {:ok, _} = audio.("Second")
+      {:ok, _} = Posts.create_tiding(author.id, %{"body" => "Words"})
+
+      assert [%{title: "Second"}] = Posts.more_audio_from(first)
     end
   end
 end

@@ -25,6 +25,13 @@ defmodule Khenes.Social do
     Cling |> where(clinger_id: ^user_id) |> Repo.aggregate(:count)
   end
 
+  @doc "How many people started following this user since `at`."
+  def clinger_count_since(user_id, at) do
+    Cling
+    |> where([c], c.clinged_id == ^user_id and c.inserted_at >= ^at)
+    |> Repo.aggregate(:count)
+  end
+
   @doc "IDs of people who follow this user — used to fan out new posts."
   def clinger_ids(user_id) do
     Cling |> where(clinged_id: ^user_id) |> select([c], c.clinger_id) |> Repo.all()
@@ -88,6 +95,42 @@ defmodule Khenes.Social do
     |> select([c], c.clinged_id)
     |> Repo.all()
     |> MapSet.new()
+  end
+
+  @doc """
+  People `user_id` does not cling to yet but might want to, as
+  `%{user: user, mutuals: n}`: first those their own people cling to, then
+  whoever has been posting lately. `nil` (a visitor) gets the most active.
+  """
+  def suggest_for(user_id, limit \\ 5) do
+    mine = if user_id, do: clinged_ids(user_id), else: []
+    known = if user_id, do: [user_id | mine], else: []
+
+    mutuals =
+      from c in Cling,
+        where: c.clinger_id in ^mine,
+        group_by: c.clinged_id,
+        select: %{user_id: c.clinged_id, count: count(c.id)}
+
+    recent =
+      from p in Khenes.Posts.Post,
+        where: p.inserted_at > ago(30, "day"),
+        group_by: p.user_id,
+        select: %{user_id: p.user_id, count: count(p.id)}
+
+    from(u in Khenes.Accounts.User,
+      join: p in assoc(u, :profile),
+      left_join: m in subquery(mutuals),
+      on: m.user_id == u.id,
+      left_join: r in subquery(recent),
+      on: r.user_id == u.id,
+      where: u.id not in ^known and (not is_nil(m.count) or not is_nil(r.count)),
+      order_by: [desc: coalesce(m.count, 0), desc: coalesce(r.count, 0), asc: u.id],
+      limit: ^limit,
+      preload: [profile: p],
+      select: %{user: u, mutuals: coalesce(m.count, 0)}
+    )
+    |> Repo.all()
   end
 
   def cling(clinger_id, clinged_id) do

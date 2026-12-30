@@ -18,6 +18,22 @@ defmodule Khenes.Media.Storage do
     end
   end
 
+  @doc "Where ffmpeg can read a stored recording from: a path on disk, or its address."
+  def readable("/media/" <> key), do: Path.join(Application.fetch_env!(:khenes, :media_root), key)
+  def readable(url), do: url
+
+  @doc "Removes a file `put/3` stored. A file that is already gone is not an error."
+  def delete("/media/" <> key),
+    do: Application.fetch_env!(:khenes, :media_root) |> Path.join(key) |> File.rm()
+
+  def delete(url) do
+    with bucket when is_binary(bucket) <- Application.get_env(:khenes, :recordings_bucket),
+         base = Application.fetch_env!(:khenes, :cdn_base_url) <> "/",
+         true <- String.starts_with?(url, base) do
+      bucket |> ExAws.S3.delete_object(String.replace_prefix(url, base, "")) |> ExAws.request()
+    end
+  end
+
   defp put_local(path, key) do
     dest = Path.join(Application.fetch_env!(:khenes, :media_root), key)
     File.mkdir_p!(Path.dirname(dest))

@@ -87,8 +87,11 @@ defmodule KhenesWeb do
       import Phoenix.HTML
       # Core UI components
       import KhenesWeb.CoreComponents
-      # Khenes-specific UI components (stats, avatars, action pills)
+      # Khenes's own components: pages and people, posts, players, live rooms
       import KhenesWeb.KhenesComponents
+      import KhenesWeb.PlayerComponents
+      import KhenesWeb.PostComponents
+      import KhenesWeb.RoomComponents
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

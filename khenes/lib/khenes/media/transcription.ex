@@ -8,6 +8,20 @@ defmodule Khenes.Media.Transcription do
   `Khenes.Media.Audio.Transcriber`'s `enabled` option default).
   """
 
+  alias Khenes.Media.Audio.WhisperServer
+
+  @doc """
+  Whether this server can write captions at all. Hosts are told when it cannot,
+  rather than left waiting for words that never come.
+  """
+  @spec available?() :: boolean()
+  def available? do
+    Application.get_env(:khenes, :assume_captions, false) or WhisperServer.available?()
+  catch
+    # not started, or still loading its model
+    :exit, _ -> false
+  end
+
   @doc """
   Toggles live captioning for `gathering_id`'s running pipeline, if it
   has one right now. A no-op (not an error) when the Gathering isn't

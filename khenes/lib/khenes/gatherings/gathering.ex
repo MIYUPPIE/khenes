@@ -13,6 +13,12 @@ defmodule Khenes.Gatherings.Gathering do
     field :started_at, :utc_datetime
     field :ended_at, :utc_datetime
 
+    # how it went, kept when the room closes (see Khenes.Rooms.close/1)
+    field :listeners, :integer, default: 0
+    field :peak_listeners, :integer, default: 0
+    field :hearts, :integer, default: 0
+    field :torches, :integer, default: 0
+
     timestamps(type: :utc_datetime)
   end
 

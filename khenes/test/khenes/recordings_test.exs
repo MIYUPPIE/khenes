@@ -54,19 +54,44 @@ defmodule Khenes.RecordingsTest do
     end
   end
 
-  describe "active_for/2" do
-    test "finds the in-progress recording for a user+gathering, nil once stopped", %{
+  describe "latest_for/2" do
+    test "follows the newest copy through every step, and leaves failures out", %{
       listener: listener,
       gathering: g
     } do
-      refute Recordings.active_for(listener.id, g.id)
+      refute Recordings.latest_for(listener.id, g.id)
 
       {:ok, recording} = Recordings.start_recording(listener.id, g.id)
-      active = Recordings.active_for(listener.id, g.id)
-      assert active.id == recording.id
+      assert %{status: :recording} = Recordings.latest_for(listener.id, g.id)
 
-      {:ok, _stopped} = Recordings.stop_recording(recording)
-      refute Recordings.active_for(listener.id, g.id)
+      {:ok, stopped} = Recordings.stop_recording(recording)
+      assert %{status: :processing} = Recordings.latest_for(listener.id, g.id)
+
+      Khenes.Repo.update!(Ecto.Changeset.change(stopped, status: :failed))
+      refute Recordings.latest_for(listener.id, g.id)
+    end
+
+    # Two tabs, each pressing Record.
+    test "copes with two at once", %{listener: listener, gathering: g} do
+      {:ok, _} = Recordings.start_recording(listener.id, g.id)
+      {:ok, _} = Recordings.record_from_start(listener.id, g.id)
+      assert %{status: :recording} = Recordings.latest_for(listener.id, g.id)
+    end
+  end
+
+  describe "finish_all/1" do
+    test "ends every copy still being made, and only in that room", %{
+      listener: listener,
+      gathering: g
+    } do
+      {:ok, other} = Gatherings.create_gathering(listener.id, %{"title" => "Next door"})
+      {:ok, mine} = Recordings.start_recording(listener.id, g.id)
+      {:ok, elsewhere} = Recordings.start_recording(listener.id, other.id)
+
+      :ok = Recordings.finish_all(g.id)
+      assert Recordings.get!(mine.id).status == :processing
+      assert Recordings.get!(elsewhere.id).status == :recording
+      assert_enqueued(worker: Khenes.Workers.ClipBuilder, args: %{recording_id: mine.id})
     end
   end
 end

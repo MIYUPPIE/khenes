@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1000" height="1000">
-  <!-- K for Khenes: a standing voice (the stem) and two sound waves leaving it (the arms). -->
-  <g fill="#9b0f0f">
-    <rect x="160" y="80" width="190" height="840"/>
-    <path d="M390 340 C540 340 640 240 640 80 L850 80 C850 350 660 482 390 482 Z"/>
-    <path d="M390 340 C540 340 640 240 640 80 L850 80 C850 350 660 482 390 482 Z" transform="matrix(1 0 0 -1 0 1000)"/>
-  </g>
-</svg>

@@ -80,6 +80,10 @@ defmodule Khenes.Media.Audio.Params do
   @spec default() :: t()
   def default, do: @default
 
+  @doc "The lowest and highest value a setting may take, by its path: `[:compressor, :ratio]`."
+  @spec range([atom()]) :: {float(), float()}
+  def range(path), do: get_in(@ranges, path)
+
   @doc "Range-clamps every known numeric leaf; passes booleans through unchanged; ignores unknown keys."
   @spec clamp(map()) :: t()
   def clamp(params) when is_map(params), do: clamp_tree(params, @default, @ranges)

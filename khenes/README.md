@@ -38,17 +38,55 @@ seconds each, and only meaningful once the setup script above has run —
 same "periodic eval, not a commit gate" treatment as any other
 LLM-quality-dependent test suite.
 
+## How the pages work
+
+- **The player is one per browser tab** (`assets/js/player/engine.mjs`) and lives
+  outside the page, in `KhenesWeb.DockLive`. What someone is hearing carries on
+  while they move around. Anything with a `data-track` can be played by it.
+- **A room is a process** (`Khenes.Rooms`): who is here, the last messages,
+  hearts and torches. Counts are of real people, one per person however many tabs
+  they have. Only the totals are kept once it is over.
+- **Going live** is `KhenesWeb.GatheringLive.New`: set up, studio, summary. The
+  microphone belongs to the tab (`assets/js/broadcast/session.js`), so the host
+  can leave the studio page while on the air.
+- **A dropped connection is not the end.** The browser keeps recording and sends
+  what was missed when it is back; `Khenes.Media.BrowserBroadcastBridge` waits
+  for a minute. An encoder such as OBS has no such memory: when it disconnects,
+  the Gathering ends.
+- **Ending keeps the last words.** `Khenes.Media.GatheringPipeline.stop/1` closes
+  the input and lets everything already inside be written down.
+- **Is it working?** `mix khenes.engagement` prints how much people listen, come back
+  and answer each other over the last week.
+
+## Checks
+
+```
+mix precommit                        # compile, format, Elixir and JS tests
+node scripts/browser/studio.mjs      # a whole broadcast in a real browser
+node scripts/browser/screenshots.mjs # every page, phone and desktop, light and dark
+scripts/release_smoke_test.sh        # the production build
+```
+
+The two browser checks need Chrome, Node 22 or newer, ffmpeg, and a running
+server with the content of `scripts/demo_seed.exs`. Use a database of its own for
+that (`DEV_DB=khenes_design PORT=4321 RTMP_PORT=19351 mix phx.server`).
+
 ## Brand
 
-The mark is `assets/LOGO/khenes-mark.svg`. After editing it, run
-`python3 scripts/build_brand.py` (needs Chrome and Pillow) to regenerate the
-lockup, app icons and favicon.
+The logo is `assets/LOGO/Asset 1Khenes.png`. Two things are made from it:
+
+- `priv/static/images/logo.svg`, a tracing that stays sharp at any size, which is
+  what `KhenesWeb.CoreComponents.logo/1` draws
+- the app icons and favicon, by `python3 scripts/build_brand.py` (needs Pillow)
+
+Its red is `--brand` in `assets/css/app.css`. `--red`, for text and buttons, is
+the same hue a little darker or lighter, so that it can be read on each theme;
+`test/khenes_web/design_test.exs` measures that.
 
 ## Deployment
 
 Moving a server that ran under the old name? Read
 [deploy/UPGRADING.md](deploy/UPGRADING.md) first.
-
 
 Single box to start (Hetzner / Fly.io / any VPS with Docker): Phoenix +
 Membrane (RTMP ingest -> HLS) + Postgres on one node, nginx in front for

@@ -9,6 +9,8 @@ defmodule KhenesWeb.NotificationsLive do
 
   use KhenesWeb, :live_view
 
+  on_mount {KhenesWeb.UserAuth, :require_authenticated}
+
   alias Khenes.Notifications
 
   @impl true

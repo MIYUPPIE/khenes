@@ -65,7 +65,7 @@ config :esbuild,
   version: "0.25.4",
   khenes: [
     args:
-      ~w(js/app.js js/audio/noise_gate_processor.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
+      ~w(js/app.js js/hls.js js/audio/noise_gate_processor.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ]

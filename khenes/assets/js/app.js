@@ -1,110 +1,106 @@
-// If you want to use Phoenix channels, run `mix help phx.gen.channel`
-// to get started and then uncomment the line below.
-// import "./user_socket.js"
-
-// You can include dependencies in two ways.
-//
-// The simplest option is to put them in assets/vendor and
-// import them using relative paths:
-//
-//     import "../vendor/some-package.js"
-//
-// Alternatively, you can `npm install some-package --prefix assets` and import
-// them using a path starting with the package name:
-//
-//     import "some-package"
-//
-// If you have dependencies that try to import CSS, esbuild will generate a separate `app.css` file.
-// To load it, simply add a second `<link>` to your `root.html.heex` file.
-
-// Include phoenix_html to handle method=PUT/DELETE in forms and buttons.
 import "phoenix_html"
-// Establish Phoenix Socket and LiveView configuration.
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
-import {hooks as colocatedHooks} from "phoenix-colocated/khenes"
 import topbar from "../vendor/topbar"
-import {HlsPlayer} from "./hooks/hls_player"
-import {BrowserBroadcast} from "./hooks/browser_broadcast"
-import {CopyToClipboard} from "./hooks/copy_to_clipboard"
-import {ElapsedTimer} from "./hooks/elapsed_timer"
+import {hooks as colocated} from "phoenix-colocated/khenes"
+import "./broadcast/controls.js"
+import {hooks} from "./hooks/index.js"
+import {calm} from "./ui/motion.mjs"
+import {prefs} from "./ui/prefs.mjs"
+import {beforeUpdate} from "./ui/press.js"
+import "./ui/carousel.js"
+import "./ui/dialog.js"
+import "./ui/keys.js"
 
-const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
+// ── Moving between pages ─────────────────────────────────────────────
+// LiveView swaps the page; the browser crossfades it and slides the mark under
+// the current section (::view-transition rules in app.css). Browsers without
+// view transitions just swap.
+
+let leaving = false
+let back = false
+
+window.addEventListener("phx:page-loading-start", ({detail}) => {
+  topbar.show(300)
+  leaving = detail?.kind === "redirect"
+})
+window.addEventListener("phx:page-loading-stop", () => {
+  topbar.hide()
+  leaving = false
+})
+// Only going back restores the length of the feed; following a link to it
+// starts at the top.
+window.addEventListener("phx:navigate", ({detail}) => (back = Boolean(detail.pop)))
+
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
-  params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, HlsPlayer, BrowserBroadcast, CopyToClipboard, ElapsedTimer},
+  params: () => ({
+    _csrf_token: document.querySelector("meta[name='csrf-token']").content,
+    feed: back ? Number(sessionStorage.getItem("khenes:feed")) || 0 : 0,
+  }),
+  hooks: {...colocated, ...hooks},
+  dom: {
+    onBeforeElUpdated(from, to) {
+      beforeUpdate(from, to)
+      // Open menus and dialogs stay open while the page updates.
+      if (from.matches?.("details, dialog") && from.open) to.open = true
+      return true
+    },
+    onDocumentPatch(start) {
+      if (!leaving || calm() || !document.startViewTransition) return start()
+      leaving = false
+      document.startViewTransition(start)
+    },
+  },
 })
 
-// Show progress bar on live navigation and form submits
-topbar.config({barColors: {0: "#9b0f0f"}, shadowBlur: 0})
-window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
-window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
-
-// connect if there are any LiveViews on the page
+topbar.config({barColors: {0: "#ed1f24"}, shadowBlur: 0})
 liveSocket.connect()
+window.liveSocket = liveSocket
 
-// Day/night theme toggle. Delegated on `document` (rather than a
-// phx-hook) so it keeps working after LiveView patches the nav bars,
-// regardless of which LiveView is currently rendering them.
+// ── Choices kept in this browser ─────────────────────────────────────
+
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme)
   localStorage.setItem("theme", theme)
-  const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute("content", theme === "khenes-light" ? "#fbfaf8" : "#121110")
+  document.querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", theme === "khenes-light" ? "#fbfaf8" : "#121110")
 }
+
 document.addEventListener("click", e => {
-  const toggle = e.target.closest("[data-theme-toggle]")
-  if (!toggle) return
-  const current = document.documentElement.getAttribute("data-theme")
-  applyTheme(current === "khenes-light" ? "khenes" : "khenes-light")
+  if (!e.target.closest("[data-theme-toggle]")) return
+  const dark = document.documentElement.getAttribute("data-theme") === "khenes"
+  applyTheme(dark ? "khenes-light" : "khenes")
 })
 
-// Register the PWA service worker — required by Chrome/Android's
-// installability check (the manifest alone satisfies iOS Safari, but not
-// Chrome's "Add to Home Screen" prompt).
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js")
+// The switch lives in a menu that is drawn again on every page.
+const showPrefs = () => {
+  for (const box of document.querySelectorAll("[data-pref]")) box.checked = Boolean(prefs.get(box.dataset.pref))
 }
+document.addEventListener("change", e => {
+  if (e.target.matches("[data-pref]")) prefs.set(e.target.dataset.pref, e.target.checked)
+})
+window.addEventListener("phx:page-loading-stop", showPrefs)
+document.addEventListener("phx:update", showPrefs)
+showPrefs()
 
-// expose liveSocket on window for web console debug logs and latency simulation:
-// >> liveSocket.enableDebug()
-// >> liveSocket.enableLatencySim(1000)  // enabled for duration of browser session
-// >> liveSocket.disableLatencySim()
-window.liveSocket = liveSocket
+// Chrome offers to install the app only when a service worker is registered.
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js")
 
-// The lines below enable quality of life phoenix_live_reload
-// development features:
-//
-//     1. stream server logs to the browser console
-//     2. click on elements to jump to their definitions in your code editor
-//
 if (process.env.NODE_ENV === "development") {
   window.addEventListener("phx:live_reload:attached", ({detail: reloader}) => {
-    // Enable server log streaming to client.
-    // Disable with reloader.disableServerLogs()
     reloader.enableServerLogs()
-
-    // Open configured PLUG_EDITOR at file:line of the clicked element's HEEx component
-    //
-    //   * click with "c" key pressed to open at caller location
-    //   * click with "d" key pressed to open at function component definition location
-    let keyDown
-    window.addEventListener("keydown", e => keyDown = e.key)
-    window.addEventListener("keyup", _e => keyDown = null)
+    // Hold "c" and click to open the caller of a component in $PLUG_EDITOR,
+    // "d" for its definition.
+    let held
+    window.addEventListener("keydown", e => (held = e.key))
+    window.addEventListener("keyup", () => (held = null))
     window.addEventListener("click", e => {
-      if(keyDown === "c"){
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        reloader.openEditorAtCaller(e.target)
-      } else if(keyDown === "d"){
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        reloader.openEditorAtDef(e.target)
-      }
+      if (held !== "c" && held !== "d") return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      held === "c" ? reloader.openEditorAtCaller(e.target) : reloader.openEditorAtDef(e.target)
     }, true)
-
     window.liveReloader = reloader
   })
 }
-

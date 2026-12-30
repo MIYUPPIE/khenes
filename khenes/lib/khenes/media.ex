@@ -26,6 +26,10 @@ defmodule Khenes.Media do
     |> Repo.insert!()
   end
 
+  @doc "Whether any sound of a Gathering was kept."
+  def recorded?(gathering_id),
+    do: GatheringSegment |> where(gathering_id: ^gathering_id) |> Repo.exists?()
+
   @doc "Head sequence number for a live gathering (what 'now' means)."
   def current_sequence(gathering_id) do
     GatheringSegment

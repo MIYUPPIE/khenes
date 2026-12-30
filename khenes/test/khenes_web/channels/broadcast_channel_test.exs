@@ -1,88 +1,211 @@
 defmodule KhenesWeb.BroadcastChannelTest do
-  # async: false — a couple of tests mutate the global
-  # :browser_broadcast_ffmpeg app env to simulate ffmpeg failing.
+  # Not async: these change which program stands in for ffmpeg, and how long the
+  # server waits for a host who is gone.
   use KhenesWeb.ChannelCase, async: false
 
   import Khenes.AccountsFixtures
 
-  alias Khenes.Gatherings
+  alias Khenes.{Gatherings, Rooms}
+  alias Khenes.Media.BrowserBroadcastBridge
   alias KhenesWeb.{BroadcastChannel, UserSocket}
 
   setup do
     user = user_fixture()
-    other_user = user_fixture()
     {:ok, gathering} = Gatherings.create_gathering(user.id, %{"title" => "Sunday service"})
+    :ok = Phoenix.PubSub.subscribe(Khenes.PubSub, "gathering:#{gathering.id}")
 
-    %{user: user, other_user: other_user, gathering: gathering}
+    # A stand-in for ffmpeg that writes down what it is given.
+    heard = Path.join(System.tmp_dir!(), "khenes-heard-#{gathering.id}")
+    configure(:browser_broadcast_ffmpeg, "sh")
+    configure(:browser_broadcast_ffmpeg_args, fn _url -> ["-c", "cat > #{heard}"] end)
+    on_exit(fn -> File.rm(heard) end)
+
+    %{user: user, gathering: gathering, heard: heard}
   end
 
-  defp connect_as(user, gathering) do
-    token = BroadcastChannel.broadcast_token(gathering, user)
-    connect(UserSocket, %{"token" => token})
+  defp configure(key, value) do
+    before = Application.fetch_env(:khenes, key)
+    Application.put_env(:khenes, key, value)
+
+    on_exit(fn ->
+      case before do
+        {:ok, old} -> Application.put_env(:khenes, key, old)
+        :error -> Application.delete_env(:khenes, key)
+      end
+    end)
   end
 
-  test "the owner can join and a bridge process starts", %{user: user, gathering: gathering} do
+  defp connect_as(user, gathering),
+    do: connect(UserSocket, %{"token" => BroadcastChannel.broadcast_token(gathering, user)})
+
+  defp broadcast_as(user, gathering, take \\ "take-1") do
     {:ok, socket} = connect_as(user, gathering)
-    {:ok, _reply, socket} = subscribe_and_join(socket, "broadcast:#{gathering.id}", %{})
-
-    assert Process.alive?(socket.assigns.bridge)
+    subscribe_and_join(socket, "broadcast:#{gathering.id}", %{"take" => take})
   end
 
-  test "a non-owner is rejected", %{other_user: other_user, gathering: gathering} do
-    {:ok, socket} = connect_as(other_user, gathering)
+  defp piece(number, data), do: {:binary, <<number::32, data::binary>>}
 
-    assert {:error, %{reason: "unauthorized"}} =
-             subscribe_and_join(socket, "broadcast:#{gathering.id}", %{})
+  defp send_pieces(socket, pieces) do
+    for {number, data} <- pieces, do: push(socket, "chunk", piece(number, data))
+    # The channel has handled every piece once it answers this.
+    :sys.get_state(socket.channel_pid)
   end
 
-  test "a token scoped to a different gathering is rejected", %{user: user, gathering: gathering} do
-    {:ok, other_gathering} = Gatherings.create_gathering(user.id, %{"title" => "Other"})
-    {:ok, socket} = connect_as(user, other_gathering)
-
-    assert {:error, %{reason: "unauthorized"}} =
-             subscribe_and_join(socket, "broadcast:#{gathering.id}", %{})
+  # The bridge is gone, and what it was given is on disk.
+  defp wait_for(bridge) do
+    ref = Process.monitor(bridge)
+    assert_receive {:DOWN, ^ref, _, _, reason}, 3_000
+    reason
   end
 
-  test "the socket refuses to connect without a valid token" do
-    assert :error = connect(UserSocket, %{"token" => "garbage"})
-    assert :error = connect(UserSocket, %{})
+  # The program writes on its own time after its input closes.
+  defp heard_soon(file, expected, tries \\ 100) do
+    case File.read(file) do
+      {:ok, ^expected} ->
+        :ok
+
+      other when tries == 0 ->
+        flunk("expected #{inspect(expected)}, the recording has #{inspect(other)}")
+
+      _ ->
+        receive after: (20 -> heard_soon(file, expected, tries - 1))
+    end
   end
 
-  test "pushing a binary chunk doesn't crash the channel", %{user: user, gathering: gathering} do
-    {:ok, socket} = connect_as(user, gathering)
-    {:ok, _reply, socket} = subscribe_and_join(socket, "broadcast:#{gathering.id}", %{})
-
-    push(socket, "chunk", {:binary, <<1, 2, 3>>})
-
-    # If handle_in/3 had crashed, the channel process would be dead.
-    assert Process.alive?(socket.channel_pid)
-  end
-
-  test "closing the channel stops its bridge process", %{user: user, gathering: gathering} do
-    {:ok, socket} = connect_as(user, gathering)
-    {:ok, _reply, socket} = subscribe_and_join(socket, "broadcast:#{gathering.id}", %{})
-    bridge = socket.assigns.bridge
-
-    # close/1 is documented as synchronous (blocks until the channel
-    # process is confirmed down) but also documented to crash the test
-    # process via their link unless we unlink first.
+  # What losing the connection looks like from here.
+  defp drop(socket) do
     Process.unlink(socket.channel_pid)
-    close(socket)
-
-    refute Process.alive?(bridge)
+    ref = Process.monitor(socket.channel_pid)
+    Process.exit(socket.channel_pid, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}
   end
 
-  test "an unexpected ffmpeg exit pushes broadcast_error to the client", %{
-    user: user,
-    gathering: gathering
-  } do
-    Application.put_env(:khenes, :browser_broadcast_ffmpeg, "false")
-    on_exit(fn -> Application.put_env(:khenes, :browser_broadcast_ffmpeg, "cat") end)
+  describe "who may broadcast" do
+    test "the owner, once; the server says which piece comes first", context do
+      assert {:ok, %{next: 0}, _socket} = broadcast_as(context.user, context.gathering)
+    end
 
-    {:ok, socket} = connect_as(user, gathering)
-    {:ok, _reply, _socket} = subscribe_and_join(socket, "broadcast:#{gathering.id}", %{})
+    test "nobody else, and not with a token for another room", %{user: user, gathering: gathering} do
+      assert {:error, %{reason: "unauthorized"}} = broadcast_as(user_fixture(), gathering)
 
-    assert_push "broadcast_error", %{status: status}
-    assert status != 0
+      {:ok, other} = Gatherings.create_gathering(user.id, %{"title" => "Other"})
+      {:ok, socket} = connect_as(user, other)
+
+      assert {:error, %{reason: "unauthorized"}} =
+               subscribe_and_join(socket, "broadcast:#{gathering.id}", %{"take" => "a"})
+    end
+
+    test "nobody without a valid token" do
+      assert :error = connect(UserSocket, %{"token" => "garbage"})
+      assert :error = connect(UserSocket, %{})
+    end
+
+    test "not from a second tab while the first is at it", %{user: user, gathering: gathering} do
+      {:ok, _reply, _socket} = broadcast_as(user, gathering)
+      assert {:error, %{reason: "taken"}} = broadcast_as(user, gathering, "take-2")
+    end
+
+    test "not once it is over", %{user: user, gathering: gathering} do
+      :ok = Gatherings.mark_live!(gathering.id)
+      :ok = Gatherings.mark_ended!(gathering.id)
+      assert {:error, %{reason: "over"}} = broadcast_as(user, gathering)
+    end
+  end
+
+  describe "the sound" do
+    test "arrives whole and in order, and finishing keeps all of it", context do
+      {:ok, _reply, socket} = broadcast_as(context.user, context.gathering)
+      send_pieces(socket, [{0, "the "}, {1, "last "}, {2, "words"}])
+
+      Process.unlink(socket.channel_pid)
+      push(socket, "finish", %{})
+      assert wait_for(socket.assigns.bridge) == :normal
+      heard_soon(context.heard, "the last words")
+    end
+
+    test "a piece sent twice counts once", context do
+      {:ok, _reply, socket} = broadcast_as(context.user, context.gathering)
+      send_pieces(socket, [{0, "a"}, {1, "b"}, {0, "a"}, {1, "b"}, {2, "c"}])
+      BrowserBroadcastBridge.finish(socket.assigns.bridge)
+      heard_soon(context.heard, "abc")
+    end
+
+    test "breaking down is told to the browser", context do
+      configure(:browser_broadcast_ffmpeg, "false")
+      {:ok, _reply, _socket} = broadcast_as(context.user, context.gathering)
+      assert_push "broadcast_error", %{status: status}, 1_000
+      assert status != 0
+    end
+  end
+
+  describe "a lost connection" do
+    test "the room hears of it, and the recording goes on from the missing piece", context do
+      %{user: user, gathering: gathering} = context
+      {:ok, _reply, socket} = broadcast_as(user, gathering)
+      bridge = socket.assigns.bridge
+      send_pieces(socket, [{0, "one "}, {1, "two "}])
+
+      drop(socket)
+      assert_receive {:host_away, true}, 1_000
+      assert Rooms.snapshot(gathering.id).host_away?
+
+      # The browser kept pieces 1 to 3, not knowing that 1 had arrived.
+      assert {:ok, %{next: 2}, socket} = broadcast_as(user, gathering)
+      assert socket.assigns.bridge == bridge
+      assert_receive {:host_away, false}, 1_000
+
+      send_pieces(socket, [{2, "three "}, {3, "four"}])
+      BrowserBroadcastBridge.finish(bridge)
+      heard_soon(context.heard, "one two three four")
+    end
+
+    test "that lasts too long ends the broadcast", context do
+      configure(:browser_patience_ms, 50)
+      {:ok, _reply, socket} = broadcast_as(context.user, context.gathering)
+      bridge = socket.assigns.bridge
+      send_pieces(socket, [{0, "gone"}])
+      # What the broadcast is told: they were last heard now, not when the wait ended.
+      Registry.register(Khenes.Media.GatheringRegistry, context.gathering.id, nil)
+      drop(socket)
+      assert wait_for(bridge) == :normal
+      heard_soon(context.heard, "gone")
+      assert_received {:off_air_since, %DateTime{}}
+    end
+
+    test "that ends in time does not", context do
+      configure(:browser_patience_ms, 150)
+      {:ok, _reply, socket} = broadcast_as(context.user, context.gathering)
+      ref = Process.monitor(socket.assigns.bridge)
+      drop(socket)
+      {:ok, _reply, _socket} = broadcast_as(context.user, context.gathering)
+      refute_receive {:DOWN, ^ref, _, _, _}, 300
+    end
+  end
+
+  describe "ending from somewhere else" do
+    test "the browser is asked for its last second", context do
+      {:ok, _reply, socket} = broadcast_as(context.user, context.gathering)
+      bridge = socket.assigns.bridge
+      send_pieces(socket, [{0, "almost "}])
+
+      assert BrowserBroadcastBridge.ask_to_finish(context.gathering.id)
+      assert_push "finish", %{}
+      Process.unlink(socket.channel_pid)
+      push(socket, "chunk", piece(1, "done"))
+      push(socket, "finish", %{})
+      assert wait_for(bridge) == :normal
+      heard_soon(context.heard, "almost done")
+    end
+
+    test "a browser that does not answer is not waited for", context do
+      {:ok, _reply, socket} = broadcast_as(context.user, context.gathering)
+      Process.unlink(socket.channel_pid)
+      assert BrowserBroadcastBridge.ask_to_finish(context.gathering.id)
+      assert wait_for(socket.assigns.bridge) == :normal
+    end
+
+    test "there may be no browser at all", %{gathering: gathering} do
+      refute BrowserBroadcastBridge.ask_to_finish(gathering.id)
+    end
   end
 end

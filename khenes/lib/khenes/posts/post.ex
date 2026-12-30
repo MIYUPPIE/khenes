@@ -6,6 +6,8 @@ defmodule Khenes.Posts.Post do
   @foreign_key_type :binary_id
   schema "posts" do
     belongs_to :user, Khenes.Accounts.User
+    # set on replays: the live Gathering this recording was made from
+    belongs_to :gathering, Khenes.Gatherings.Gathering
 
     has_many :media, Khenes.Posts.PostMedia,
       foreign_key: :post_id,
@@ -25,11 +27,12 @@ defmodule Khenes.Posts.Post do
 
   def changeset(post, attrs) do
     post
-    |> cast(attrs, [:user_id, :kind, :title, :body, :duration_ms, :waveform])
+    |> cast(attrs, [:user_id, :gathering_id, :kind, :title, :body, :duration_ms, :waveform])
     |> validate_required([:user_id, :kind])
     |> validate_length(:title, max: 200)
     |> validate_length(:body, max: 5_000)
     |> validate_by_kind()
+    |> unique_constraint(:gathering_id)
   end
 
   defp validate_by_kind(changeset) do

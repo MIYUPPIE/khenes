@@ -26,10 +26,15 @@ defmodule Khenes.Workers.ArchiveGathering do
   require Logger
   alias Khenes.{Gatherings, Media, Posts, Transcripts}
   alias Khenes.Media.Audio.WhisperCli
-  alias Khenes.Media.Storage
+  alias Khenes.Media.{Storage, Waveform}
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"gathering_id" => gathering_id}}) do
+    # A retry after the replay went out has nothing left to do.
+    if Posts.replay_of(gathering_id), do: :ok, else: archive(gathering_id)
+  end
+
+  defp archive(gathering_id) do
     gathering = Gatherings.get!(gathering_id)
     to_seq = Media.current_sequence(gathering_id)
 
@@ -80,13 +85,33 @@ defmodule Khenes.Workers.ArchiveGathering do
 
     with {:ok, url} <- Storage.put(path, key, "audio/mp4"),
          duration_ms = Media.ffprobe_duration_ms(path) || 0,
-         {:ok, _post} <-
+         {:ok, post} <-
            Posts.create_audio_post(
              gathering.user_id,
-             %{"title" => gathering.title, "duration_ms" => duration_ms},
+             %{
+               "title" => gathering.title,
+               "duration_ms" => duration_ms,
+               "waveform" => waveform(path),
+               "gathering_id" => gathering.id
+             },
              %{url: url, byte_size: byte_size}
            ) do
+      # People still in the room get the replay where the player was.
+      Phoenix.PubSub.broadcast(
+        Khenes.PubSub,
+        "gathering:#{gathering.id}",
+        {:replay_ready, gathering.id, post.id}
+      )
+
       :ok
+    end
+  end
+
+  # A replay without its waveform is still a replay.
+  defp waveform(path) do
+    case Waveform.bars(path) do
+      {:ok, bars} -> bars
+      {:error, _reason} -> nil
     end
   end
 end

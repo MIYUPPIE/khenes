@@ -71,16 +71,11 @@ defmodule KhenesWeb.NotificationsLiveTest do
     assert Notifications.unread_count(alice.id) == 0
   end
 
-  test "the nav bell shows the unread count elsewhere in the app", %{
-    conn: conn,
-    alice: alice,
-    bob: bob
-  } do
-    {:ok, _} = Social.cling(bob.id, alice.id)
-
-    {:ok, _lv, html} = live(log_in_user(conn, alice), ~p"/feed")
-
-    assert html =~ ~p"/notifications"
-    assert html =~ ~r/>\s*1\s*</
+  # The number itself is the dock's to draw (see dock_live_test.exs), so that it
+  # stays right while pages change.
+  test "every page has a way in, with room for the count", %{conn: conn, alice: alice} do
+    {:ok, lv, _html} = live(log_in_user(conn, alice), ~p"/feed")
+    assert has_element?(lv, "header a[href='/notifications'] .unread")
+    assert has_element?(lv, "a.tabbar-link[href='/notifications'] .unread")
   end
 end

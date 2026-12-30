@@ -11,6 +11,7 @@ defmodule KhenesWeb.Router do
     plug :protect_from_forgery
     plug :put_secure_browser_headers
     plug :fetch_current_scope_for_user
+    plug KhenesWeb.Visitor
   end
 
   pipeline :api do
@@ -55,8 +56,6 @@ defmodule KhenesWeb.Router do
       on_mount: [{KhenesWeb.UserAuth, :require_authenticated}] do
       live "/users/settings", UserLive.Settings, :edit
       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
-      live "/gatherings/new", GatheringLive.New, :new
-      live "/notifications", NotificationsLive, :index
     end
 
     post "/users/update-password", UserSessionController, :update_password
@@ -70,6 +69,18 @@ defmodule KhenesWeb.Router do
       live "/users/register", UserLive.Registration, :new
       live "/users/log-in", UserLive.Login, :new
       live "/users/log-in/:token", UserLive.Confirmation, :new
+
+      # These two need a login but live in this session all the same. Going from
+      # one live_session to another reloads the page, which would stop what
+      # someone is listening to and take a host off the air. The plug guards a
+      # full page load; the `on_mount` in each module guards live navigation.
+      scope "/" do
+        pipe_through :require_authenticated_user
+
+        live "/gatherings/new", GatheringLive.New, :new
+        live "/notifications", NotificationsLive, :index
+      end
+
       live "/feed", FeedLive, :index
       live "/gatherings", GatheringLive.Index, :index
       live "/gatherings/:id", GatheringLive.Show, :show

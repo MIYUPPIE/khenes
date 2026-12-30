@@ -1,659 +1,533 @@
 defmodule KhenesWeb.GatheringLive.NewTest do
   use KhenesWeb.ConnCase, async: true
 
-  import Phoenix.LiveViewTest
-  import Phoenix.ChannelTest
-  import Khenes.AccountsFixtures
+  require Phoenix.ChannelTest
 
-  alias Khenes.Gatherings
+  import Phoenix.LiveViewTest
+  import Khenes.AccountsFixtures
+  import Khenes.MediaFixtures
+
+  alias Khenes.{Gatherings, Posts, Social, Transcripts}
+  alias Khenes.Media.Audio.{Params, Presets}
   alias Khenes.Media.AudioEffects
   alias KhenesWeb.{BroadcastChannel, UserSocket}
 
-  test "creating a gathering shows the ingest URL and a waiting state", %{conn: conn} do
+  setup %{conn: conn} do
     user = user_fixture()
-    {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-
-    html =
-      lv
-      |> form("form", gathering: %{title: "Sunday service"})
-      |> render_submit()
-
-    assert html =~ "rtmp://"
-    assert html =~ "Waiting for your broadcast to start"
-
-    gathering = Gatherings.get_by_stream_key(extract_stream_key(html))
-    assert gathering.title == "Sunday service"
-    assert gathering.status == :scheduled
+    %{user: user, conn: log_in_user(conn, user)}
   end
 
-  test "shows a browser-broadcast panel with a token that actually authorizes that gathering", %{
-    conn: conn
-  } do
-    user = user_fixture()
-    {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-
-    html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-    assert html =~ ~s(id="browser-broadcast")
-    assert html =~ ~s(phx-hook="BrowserBroadcast")
-
-    gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-    [_, token] = Regex.run(~r/data-token="([^"]+)"/, html)
-
-    assert {:ok, socket} = Phoenix.ChannelTest.connect(UserSocket, %{"token" => token})
-
-    assert {:ok, _reply, _socket} =
-             subscribe_and_join(socket, BroadcastChannel, "broadcast:#{gathering.id}", %{})
+  # The room a host just opened, and its page. The test hears what the room hears.
+  defp open_studio(conn, title \\ "Sunday service") do
+    {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+    lv |> form("#new-gathering", gathering: %{title: title}) |> render_submit()
+    %{gathering: gathering} = :sys.get_state(lv.pid).socket.assigns
+    Phoenix.PubSub.subscribe(Khenes.PubSub, "gathering:#{gathering.id}")
+    {lv, gathering}
   end
 
-  test "the browser-broadcast panel offers an audio input device picker", %{conn: conn} do
-    user = user_fixture()
-    {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
+  defp tell(gathering, message),
+    do: Phoenix.PubSub.broadcast(Khenes.PubSub, "gathering:#{gathering.id}", message)
 
-    html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-    assert has_element?(lv, "#browser-broadcast select[data-role='device-select']")
-    assert html =~ "Microphone"
-    assert html =~ "mid-broadcast without dropping the stream"
+  # What the pipeline does when the first sound arrives, and when the last has
+  # been written.
+  defp go_live(gathering) do
+    :ok = Gatherings.mark_live!(gathering.id)
+    tell(gathering, {:gathering_live, gathering.id})
   end
 
-  test "Go Live is a two-tab card: this device and external encoder, device first",
-       %{conn: conn} do
-    user = user_fixture()
-    {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-
-    html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-    assert has_element?(lv, "#tab-device[aria-selected='true']", "This device")
-    assert has_element?(lv, "#tab-encoder[aria-selected='false']", "External encoder")
-
-    # Both panels render whichever tab is showing (switching is client-side),
-    # and the encoder one starts hidden.
-    assert has_element?(lv, "#source-device #browser-broadcast")
-    assert has_element?(lv, "#source-encoder[style='display: none'] #stream-key-copy")
-    assert html =~ "OBS and Streamlabs ask for a"
+  defp finish(gathering) do
+    :ok = Gatherings.mark_ended!(gathering.id)
+    tell(gathering, {:gathering_ended, gathering.id})
   end
 
-  test "shows a live banner in place (with a new-tab listener link) instead of navigating away",
-       %{conn: conn} do
-    user = user_fixture()
-    {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
+  defp token(lv),
+    do: lv |> render() |> then(&Regex.run(~r/data-token="([^"]+)"/, &1)) |> Enum.at(1)
 
-    lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
+  defp assert_authorizes(token, gathering) do
+    assert {:ok, socket} =
+             Phoenix.ChannelTest.connect(UserSocket, %{"token" => token})
 
-    gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-    Gatherings.mark_live!(gathering.id)
-
-    Phoenix.PubSub.broadcast(
-      Khenes.PubSub,
-      "gathering:#{gathering.id}",
-      {:gathering_live, gathering.id}
-    )
-
-    html = render(lv)
-    assert html =~ "You&#39;re live"
-    assert html =~ ~s(target="_blank")
-    assert html =~ ~p"/gatherings/#{gathering.id}"
-    refute html =~ "Waiting for your broadcast to start"
-
-    # Crucially: still on /gatherings/new, not navigated away — the
-    # BrowserBroadcast hook's DOM (and any live mic stream) survives.
-    assert html =~ ~s(id="browser-broadcast")
+    assert {:ok, %{next: 0}, _socket} =
+             Phoenix.ChannelTest.subscribe_and_join(
+               socket,
+               BroadcastChannel,
+               "broadcast:#{gathering.id}",
+               %{
+                 "take" => "a"
+               }
+             )
   end
 
-  test "the live banner clears if the Gathering ends (broadcaster stopped, or disconnected)", %{
-    conn: conn
-  } do
-    user = user_fixture()
-    {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
+  describe "setting up" do
+    test "shows what people will see while the title is being written", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+      assert has_element?(lv, "#preview", "Your title")
 
-    lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-    gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-
-    Phoenix.PubSub.broadcast(
-      Khenes.PubSub,
-      "gathering:#{gathering.id}",
-      {:gathering_live, gathering.id}
-    )
-
-    assert render(lv) =~ "You&#39;re live"
-
-    Phoenix.PubSub.broadcast(
-      Khenes.PubSub,
-      "gathering:#{gathering.id}",
-      {:gathering_ended, gathering.id}
-    )
-
-    html = render(lv)
-    refute html =~ "You&#39;re live"
-    assert html =~ "Waiting for your broadcast to start"
-  end
-
-  describe "the live audio effects panel" do
-    test "renders once a Gathering exists, with default values", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-
-      html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      assert html =~ "adjustable while you&#39;re live"
-      assert html =~ ~s(id="effects-form")
-      assert html =~ "Noise Gate"
-      assert html =~ "Equalizer"
-      assert html =~ "Compressor"
-      assert html =~ "Reverb"
-      assert html =~ "Limiter"
-      # Default input gain is 0.0dB — rendered via format_range_value/1.
-      assert html =~ "0.00 dB"
+      lv |> form("#new-gathering", gathering: %{title: "Evening prayer"}) |> render_change()
+      assert has_element?(lv, "#preview", "Evening prayer")
+      assert Gatherings.get_active_for_user(current_user_id(lv)) == nil
     end
 
-    test "moving a slider updates the rendered value and persists to the user's preset", %{
-      conn: conn
+    test "says who gets told, and what to do when nobody would", %{conn: conn, user: user} do
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+      assert has_element?(lv, "#reach", "Nobody clings to you yet")
+
+      Social.cling(user_fixture().id, user.id)
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+      assert has_element?(lv, "#reach", "1 person")
+
+      Social.cling(user_fixture().id, user.id)
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+      assert has_element?(lv, "#reach", "2 people")
+    end
+
+    test "opening the studio makes one room, with its key and not yet live", %{conn: conn} do
+      {lv, gathering} = open_studio(conn, "  Sunday service ")
+
+      assert %{title: "Sunday service", status: :scheduled} = Gatherings.get!(gathering.id)
+      assert has_element?(lv, "#on-air", "Off air")
+      assert has_element?(lv, "#stream-key-copy code", gathering.stream_key)
+      assert has_element?(lv, "#title-form input[value='Sunday service']")
+    end
+
+    test "a title is needed", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+      lv |> form("#new-gathering", gathering: %{title: "   "}) |> render_submit()
+      assert has_element?(lv, "#new-gathering", "can't be blank")
+      refute has_element?(lv, "#studio")
+    end
+
+    test "the last Gatherings are there to look back at and to reuse", %{conn: conn, user: user} do
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+      refute has_element?(lv, "#history")
+
+      {:ok, past} = Gatherings.create_gathering(user.id, %{"title" => "Choir practice"})
+      :ok = Gatherings.mark_live!(past.id)
+      :ok = Gatherings.mark_ended!(past.id)
+
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+
+      assert has_element?(
+               lv,
+               "#past-#{past.id} a[href='/gatherings/#{past.id}']",
+               "Choir practice"
+             )
+
+      assert has_element?(lv, "#past-#{past.id}", "0 listeners")
+
+      lv |> element("#past-#{past.id} button") |> render_click()
+      assert has_element?(lv, "#new-gathering input[value='Choir practice']")
+      assert has_element?(lv, "#preview", "Choir practice")
+    end
+
+    test "needs an account, however someone gets there" do
+      conn = build_conn()
+      assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(conn, ~p"/gatherings/new")
+
+      # From a page that anyone may see, without a full load.
+      {:ok, lv, _html} = live(conn, ~p"/gatherings")
+
+      assert {:error, {:redirect, %{to: "/users/log-in"}}} =
+               live_redirect(lv, to: ~p"/gatherings/new")
+    end
+  end
+
+  describe "where the sound comes from" do
+    test "this device first, OBS or a mixer behind the other tab", %{conn: conn} do
+      {lv, _gathering} = open_studio(conn)
+
+      assert has_element?(lv, "#tab-device[aria-selected='true']", "This device")
+      assert has_element?(lv, "#tab-encoder[aria-selected='false']", "OBS or a mixer")
+      assert has_element?(lv, "#source-device #browser-broadcast[phx-hook='BrowserBroadcast']")
+      assert has_element?(lv, "#source-encoder[style='display: none'] #stream-key-copy")
+    end
+
+    test "the microphone panel carries a token for this room, and the room's state", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+
+      assert has_element?(lv, "#browser-broadcast select[data-role='device-select']")
+      refute has_element?(lv, "#browser-broadcast[data-live]")
+      assert_authorizes(token(lv), gathering)
+
+      go_live(gathering)
+      render(lv)
+      assert has_element?(lv, "#browser-broadcast[data-live]")
+    end
+
+    # OBS has two fields. The combined address pasted into "Server" alone sends an
+    # empty key, which the server refuses for no visible reason.
+    test "server and key are separate, and the key is written in dots", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+
+      assert has_element?(lv, "#server-url-copy[phx-hook='Copy'] code", Gatherings.server_url())
+      refute has_element?(lv, "#server-url-copy", gathering.stream_key)
+      assert has_element?(lv, "#stream-key-copy code[data-secret]", gathering.stream_key)
+
+      assert has_element?(
+               lv,
+               "#ingest-url-copy code[data-secret]",
+               Gatherings.ingest_url(gathering)
+             )
+    end
+  end
+
+  describe "before going live" do
+    test "a room opened by mistake can be thrown away, keeping its title", %{
+      conn: conn,
+      user: user
     } do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
+      {lv, _gathering} = open_studio(conn)
+      lv |> element("#discard") |> render_click()
 
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
+      assert has_element?(lv, "#setup")
+      assert has_element?(lv, "#new-gathering input[value='Sunday service']")
+      assert Gatherings.count_for_user(user.id) == 0
+    end
 
-      html =
-        lv
-        |> form("#effects-form", %{"input_gain_db" => "6.0"})
-        |> render_change()
+    test "a room that has just gone live is not thrown away", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      :ok = Gatherings.mark_live!(gathering.id)
+      render_click(lv, "discard")
 
-      assert html =~ "6.00 dB"
+      assert has_element?(lv, "#studio")
+      assert Gatherings.get!(gathering.id).status == :live
+    end
+  end
+
+  describe "on the air" do
+    test "the bar says so, and the page stays where it is", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      go_live(gathering)
+      render(lv)
+
+      assert has_element?(lv, "#on-air.air", "You're live")
+
+      assert has_element?(
+               lv,
+               "#view-as-listener[target='_blank'][href='/gatherings/#{gathering.id}']"
+             )
+
+      assert has_element?(lv, "#encoder-status", "Connected")
+      refute has_element?(lv, "#discard")
+
+      since = Gatherings.get!(gathering.id).started_at |> DateTime.to_unix(:millisecond)
+      assert has_element?(lv, "#elapsed-timer[phx-hook='Elapsed'][data-since='#{since}']")
+    end
+
+    test "there is no clock before", %{conn: conn} do
+      {lv, _gathering} = open_studio(conn)
+      refute has_element?(lv, "#elapsed-timer")
+    end
+
+    test "the title can change, a blank one is ignored", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      go_live(gathering)
+      {:ok, listener, _html} = live(build_conn(), ~p"/gatherings/#{gathering.id}")
+
+      lv |> form("#title-form", gathering: %{title: "Evening service"}) |> render_submit()
+      assert Gatherings.get!(gathering.id).title == "Evening service"
+      assert has_element?(listener, "h1", "Evening service")
+      assert page_title(lv) =~ "On air: Evening service"
+
+      lv |> form("#title-form", gathering: %{title: " "}) |> render_submit()
+      assert has_element?(lv, "#title-form input[value='Evening service']")
+    end
+
+    test "counts listeners as they come and go", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      go_live(gathering)
+      assert has_element?(lv, "#listener-count", ~r/0\s+listeners/)
+      assert has_element?(lv, "#crowd", "Nobody here yet")
+
+      {:ok, listener, _html} =
+        live(log_in_user(build_conn(), user_fixture()), ~p"/gatherings/#{gathering.id}")
+
+      assert_receive {:listeners, %{count: 1}}, 1_000
+      assert has_element?(lv, "#listener-count", ~r/1\s+listener$/)
+      assert has_element?(lv, "#crowd", "1 listening")
+
+      GenServer.stop(listener.pid)
+      assert_receive {:listeners, %{count: 0}}, 1_000
+      assert has_element?(lv, "#listener-count", ~r/0\s+listeners/)
+    end
+  end
+
+  describe "sound" do
+    test "a preset sets everything and shows as chosen, also next time", %{conn: conn, user: user} do
+      {lv, _gathering} = open_studio(conn)
+      assert has_element?(lv, "#preset-natural[aria-pressed='true']")
+
+      lv |> element("#preset-warm") |> render_click()
+      assert has_element?(lv, "#preset-warm[aria-pressed='true']")
+      assert has_element?(lv, "#preset-natural[aria-pressed='false']")
+      assert Presets.match(AudioEffects.get_params(user.id)).id == :warm
+
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+      assert has_element?(lv, "#preset-warm[aria-pressed='true']")
+    end
+
+    test "an unknown preset changes nothing", %{conn: conn, user: user} do
+      {lv, _gathering} = open_studio(conn)
+      render_click(lv, "use_preset", %{"id" => "louder"})
+      assert AudioEffects.get_params(user.id) == Params.default()
+    end
+
+    test "every control is there for who wants it, and is remembered", %{conn: conn, user: user} do
+      {lv, _gathering} = open_studio(conn)
+
+      for title <- ["Noise gate", "Low end", "Compressor", "Reverb", "Limiter"],
+          do: assert(has_element?(lv, "#effects-form fieldset", title))
+
+      assert has_element?(lv, "#effects-form output", "0.0 dB")
+      lv |> form("#effects-form", %{"input_gain_db" => "6.0"}) |> render_change()
+      assert has_element?(lv, "#effects-form output", "6.0 dB")
+      assert has_element?(lv, "#fine-tune", "your own settings")
       assert AudioEffects.get_params(user.id).input_gain_db == 6.0
     end
 
-    # Phoenix.LiveViewTest's form/3 derives checkbox "checked"-ness from
-    # the rendered DOM, not from an override map (checked and value are
-    # separate DOM concerns) — so exercising a checkbox flip needs
-    # render_change/3 sending the raw payload directly, the same shape a
-    # real browser would produce for the hidden-false/checkbox-true pair
-    # rendered by `enabled_toggle/1`, rather than form/3 + render_change/1.
-    test "checking a section's enabled toggle turns it on and persists the change", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
+    test "one control leaves its neighbours alone", %{conn: conn, user: user} do
+      {lv, _gathering} = open_studio(conn)
+      lv |> form("#effects-form", %{"compressor" => %{"ratio" => "8.0"}}) |> render_change()
 
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
+      assert has_element?(lv, "#effects-form output", "8.0:1")
+      compressor = AudioEffects.get_params(user.id).compressor
+      assert compressor.ratio == 8.0
+      assert compressor.threshold_db == Params.default().compressor.threshold_db
+    end
 
-      refute AudioEffects.get_params(user.id).reverb.enabled
+    # A form in a test takes "checked" from the page, so a flipped switch is sent
+    # the way a browser would send it.
+    test "sections switch on and off", %{conn: conn, user: user} do
+      {lv, _gathering} = open_studio(conn)
+      refute has_element?(lv, "input[name='reverb[mix]']")
 
       render_change(lv, "update_effect", %{"reverb" => %{"enabled" => "true"}})
+      assert has_element?(lv, "input[name='reverb[mix]']")
+      assert AudioEffects.get_params(user.id).reverb.enabled
 
-      assert AudioEffects.get_params(user.id).reverb.enabled == true
+      render_change(lv, "update_effect", %{"reverb" => %{"enabled" => "false"}})
+      refute AudioEffects.get_params(user.id).reverb.enabled
     end
 
-    test "unchecking a section's enabled toggle (submitting only the hidden false companion) turns it off",
-         %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      assert AudioEffects.get_params(user.id).compressor.enabled
-
-      render_change(lv, "update_effect", %{"compressor" => %{"enabled" => "false"}})
-
-      refute AudioEffects.get_params(user.id).compressor.enabled
-    end
-
-    test "a slider change alongside other fields leaves sibling values untouched", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      html =
-        lv
-        |> form("#effects-form", %{"compressor" => %{"ratio" => "8.0"}})
-        |> render_change()
-
-      assert html =~ "8.00:1"
-      params = AudioEffects.get_params(user.id)
-      assert params.compressor.ratio == 8.0
-
-      assert params.compressor.threshold_db ==
-               Khenes.Media.Audio.Params.default().compressor.threshold_db
-    end
-
-    test "out-of-range values submitted directly are clamped before being applied", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      lv
-      |> form("#effects-form", %{"limiter" => %{"ceiling_db" => "50.0"}})
-      |> render_change()
-
+    test "a value outside the safe range is brought back into it", %{conn: conn, user: user} do
+      {lv, _gathering} = open_studio(conn)
+      lv |> form("#effects-form", %{"limiter" => %{"ceiling_db" => "50.0"}}) |> render_change()
       assert AudioEffects.get_params(user.id).limiter.ceiling_db == 0.0
     end
   end
 
-  describe "live chat on the broadcaster's own Studio page" do
-    test "renders once a Gathering exists", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
+  describe "room chat" do
+    test "the host talks as the host, and the field empties", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      {:ok, listener, _html} = live(build_conn(), ~p"/gatherings/#{gathering.id}")
 
-      html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      assert html =~ "Room chat"
-      assert html =~ ~s(id="chat-messages")
+      lv |> form("#chat-form", %{"body" => "Welcome everyone"}) |> render_submit()
+      assert_receive {:chat_message, %{body: "Welcome everyone"}}
+      assert_push_event(lv, "reset", %{id: "chat-form"})
+      assert has_element?(lv, "#chat-messages [data-message]", "Welcome everyone")
+      assert has_element?(listener, "#chat-messages [data-message]", "Host")
     end
 
-    test "a message the broadcaster sends is visible on their own page and clears the input", %{
-      conn: conn
-    } do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      lv
-      |> form("form[phx-submit=send_chat]", %{"body" => "Welcome everyone!"})
-      |> render_submit()
-
-      html = render(lv)
-      assert html =~ "Welcome everyone!"
-      refute html =~ ~s(value="Welcome everyone!")
+    test "nothing is sent for a blank message", %{conn: conn} do
+      {lv, _gathering} = open_studio(conn)
+      lv |> form("#chat-form", %{"body" => "   "}) |> render_submit()
+      refute has_element?(lv, "#chat-messages [data-message]")
     end
 
-    test "blank messages are not broadcast", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
+    test "what a listener says is there, also after a reload", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      go_live(gathering)
 
-      lv |> form("form[phx-submit=send_chat]", %{"body" => "   "}) |> render_submit()
-      refute has_element?(lv, "#chat-messages div")
-    end
+      {:ok, listener, _html} =
+        live(log_in_user(build_conn(), user_fixture()), ~p"/gatherings/#{gathering.id}")
 
-    # The whole point of this feature: the broadcaster stays on
-    # /gatherings/new for the entire broadcast (see moduledoc) and
-    # previously had no way to see the room's chat at all.
-    test "a listener's message on the show page reaches the broadcaster's Studio page", %{
-      conn: conn
-    } do
-      broadcaster = user_fixture()
-      listener = user_fixture()
+      listener |> form("#chat-form", %{"body" => "Can you hear us?"}) |> render_submit()
+      assert_receive {:chat_message, %{body: "Can you hear us?"}}
+      assert has_element?(lv, "#chat-messages [data-message]", "Can you hear us?")
 
-      {:ok, studio_lv, _html} = live(log_in_user(conn, broadcaster), ~p"/gatherings/new")
-
-      studio_lv
-      |> form("form", gathering: %{title: "Sunday service"})
-      |> render_submit()
-
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-      Gatherings.mark_live!(gathering.id)
-
-      {:ok, listener_lv, _html} =
-        live(log_in_user(build_conn(), listener), ~p"/gatherings/#{gathering.id}")
-
-      listener_lv
-      |> form("form[phx-submit=send_chat]", %{"body" => "Can you hear us?"})
-      |> render_submit()
-
-      assert render(studio_lv) =~ "Can you hear us?"
+      {:ok, reloaded, _html} = live(conn, ~p"/gatherings/new")
+      assert has_element?(reloaded, "#chat-messages [data-message]", "Can you hear us?")
     end
   end
 
-  describe "live captions on the broadcaster's Studio page" do
-    test "renders once a Gathering exists, captions on by default", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-
-      html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      assert html =~ "Captions will appear here"
-      assert html =~ "Live captions"
-      assert has_element?(lv, "input[phx-click='toggle_captions'][checked]")
-    end
-
-    test "toggling captions off pushes {:set_transcription_enabled, false} to the live pipeline",
-         %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
+  describe "captions" do
+    test "the switch reaches the broadcast that is running", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
       {:ok, _pid} = FakePipeline.start_link(gathering_id: gathering.id, test_pid: self())
 
-      html = render_click(lv, "toggle_captions")
-
+      render_click(lv, "toggle_captions")
       assert_receive {:got_call, {:set_transcription_enabled, false}}
-      refute has_element?(lv, "input[phx-click='toggle_captions'][checked]")
-      assert html =~ "Live captions"
-
       render_click(lv, "toggle_captions")
       assert_receive {:got_call, {:set_transcription_enabled, true}}
     end
 
-    test "a live segment appears without a page reload", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
+    test "a server that cannot write captions says so and offers no switch", %{conn: conn} do
+      {lv, _gathering} = open_studio(conn)
 
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
+      if Khenes.Media.Transcription.available?() do
+        assert has_element?(lv, "#captions-switch[checked]")
+      else
+        assert has_element?(lv, "section", "Not set up on this server")
+        refute has_element?(lv, "#captions-switch")
+      end
+    end
 
-      Khenes.Transcripts.append_live_segment!(gathering.id, %{
-        text: "Testing, testing, one two three.",
+    test "appear as they are said, and are kept over a reload", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+
+      Transcripts.append_live_segment!(gathering.id, %{
+        text: "Testing, one two three.",
         start_ms: 0,
         end_ms: 1000
       })
 
-      assert render(lv) =~ "Testing, testing, one two three."
+      assert render(lv) =~ "Testing, one two three."
+      {:ok, _lv, html} = live(conn, ~p"/gatherings/new")
+      assert html =~ "Testing, one two three."
     end
   end
 
-  describe "the broadcaster's \"End Gathering\" button" do
-    test "renders once a Gathering exists, with a confirmation prompt", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
+  describe "ending" do
+    test "asks first, and says how many are listening", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      refute has_element?(lv, "#end-gathering")
 
-      html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
+      go_live(gathering)
+      render(lv)
+      assert has_element?(lv, "#end-gathering[data-dialog-open='end-room']", ~r/End\s+Gathering/)
 
-      assert html =~ "End Gathering"
-      assert has_element?(lv, "button[phx-click='stop_broadcast'][data-confirm]")
+      {:ok, _listener, _html} = live(build_conn(), ~p"/gatherings/#{gathering.id}")
+      assert_receive {:listeners, %{count: 1}}, 1_000
+      assert has_element?(lv, "#end-room", "1 person is listening")
     end
 
-    test "clicking it ends an OBS-style Gathering (no browser bridge involved) and the banner updates live",
-         %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
+    test "waits for the last words when the sound is still coming in", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      go_live(gathering)
+      {:ok, _pid} = FakePipeline.start_link(gathering_id: gathering.id, test_pid: self())
 
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-      Gatherings.mark_live!(gathering.id)
+      render_click(lv, "stop_broadcast")
+      assert_receive {:got_call, :stop_broadcast}
 
-      Phoenix.PubSub.broadcast(
-        Khenes.PubSub,
-        "gathering:#{gathering.id}",
-        {:gathering_live, gathering.id}
-      )
+      # Still the pipeline's to end; until then nothing can be pressed twice.
+      assert Gatherings.get!(gathering.id).status == :live
+      assert has_element?(lv, "#ending", "Your last words are going out")
+      refute has_element?(lv, "#end-gathering")
 
-      assert render(lv) =~ "You&#39;re live"
+      finish(gathering)
+      render(lv)
+      assert has_element?(lv, "#summary", "You're off air")
+    end
 
+    test "without an encoder left it ends at once, and is archived", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      go_live(gathering)
       render_click(lv, "stop_broadcast")
 
       assert Gatherings.get!(gathering.id).status == :ended
-
-      # stop_broadcast triggers the same {:gathering_ended, id} PubSub
-      # message a natural disconnect would — the LiveView picks it up via
-      # handle_info/2 (async relative to the click itself), same as every
-      # other "ended" assertion in this file that renders again afterward.
-      html = render(lv)
-      refute html =~ "You&#39;re live"
-      refute html =~ "End Gathering"
+      render(lv)
+      assert has_element?(lv, "#summary")
 
       assert_enqueued(
         worker: Khenes.Workers.ArchiveGathering,
         args: %{gathering_id: gathering.id}
       )
     end
+  end
 
-    test "clicking it while a pipeline is registered delegates to it instead of ending the Gathering directly",
-         %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
+  describe "afterwards" do
+    test "how it went, and the recording as soon as it is ready", %{conn: conn, user: user} do
+      {lv, gathering} = open_studio(conn)
+      go_live(gathering)
+      {:ok, _listener, _html} = live(build_conn(), ~p"/gatherings/#{gathering.id}")
+      assert_receive {:listeners, %{count: 1}}, 1_000
+      Social.cling(user_fixture().id, user.id)
+      write_synthetic_segments!(gathering.id, duration_seconds: 1)
 
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-      Gatherings.mark_live!(gathering.id)
-      {:ok, _pid} = FakePipeline.start_link(gathering_id: gathering.id, test_pid: self())
+      finish(gathering)
+      render(lv)
+      assert has_element?(lv, "#tally", "listener")
+      assert has_element?(lv, "#tally", "new clinger")
+      assert has_element?(lv, "#recording", "Your recording is being prepared")
 
-      render_click(lv, "stop_broadcast")
+      :ok = perform_job(Khenes.Workers.ArchiveGathering, %{gathering_id: gathering.id})
+      render(lv)
+      replay = Posts.replay_of(gathering.id)
+      assert has_element?(lv, "#summary-replay [data-play]")
+      assert has_element?(lv, "#recording a[href='/posts/#{replay.id}']")
+    end
 
-      assert_receive {:got_call, :stop_broadcast}
-      # FakePipeline is a bare echo stub, so it doesn't actually run the
-      # real pipeline's own end_gathering_once/1 — status staying :live
-      # here proves the click delegated rather than ending it twice over.
-      assert Gatherings.get!(gathering.id).status == :live
+    test "says so when nothing was heard", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      go_live(gathering)
+      finish(gathering)
+      render(lv)
+      assert has_element?(lv, "#recording", "There was nothing to record")
+    end
+
+    test "going live again starts a new room under the same title", %{conn: conn} do
+      {lv, gathering} = open_studio(conn)
+      go_live(gathering)
+      finish(gathering)
+      render(lv)
+
+      lv |> element("#again") |> render_click()
+      lv |> form("#new-gathering") |> render_submit()
+      assert has_element?(lv, "#studio")
+
+      %{gathering: second} = :sys.get_state(lv.pid).socket.assigns
+      assert second.title == gathering.title
+      assert second.id != gathering.id
+
+      # The old room has nothing more to say to this page.
+      tell(gathering, {:gathering_ended, gathering.id})
+      render(lv)
+      assert has_element?(lv, "#studio")
     end
   end
 
-  describe "the OBS ingest URL's copy control" do
-    test "renders the copy hook wired to the exact ingest URL text", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
+  describe "coming back" do
+    test "to a room that is open: the same one, never a second key", %{conn: conn, user: user} do
+      {_lv, gathering} = open_studio(conn)
 
-      html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-
-      assert html =~ ~s(id="ingest-url-copy")
-      assert html =~ ~s(phx-hook="CopyToClipboard")
-      assert html =~ ~s(data-role="ingest-url")
-      assert html =~ Gatherings.ingest_url(gathering)
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+      assert has_element?(lv, "#stream-key-copy code", gathering.stream_key)
+      refute has_element?(lv, "#setup")
+      assert Gatherings.count_for_user(user.id) == 1
+      assert_authorizes(token(lv), gathering)
     end
 
-    # OBS/Streamlabs' "Custom..." RTMP service type takes a Server and a
-    # Stream Key as two separate fields. A broadcaster who instead pasted
-    # the combined ingest URL into "Server" alone (leaving "Stream Key"
-    # blank) sends the whole "live/<key>" path as the RTMP app and an
-    # empty stream key — which the server correctly rejects, but looks
-    # like a broken connection with no obvious cause. These split fields
-    # exist specifically to prevent that mistake.
-    test "also renders the Server and Stream Key as separate copyable fields", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
+    test "to a room that is live, with its listeners", %{conn: conn} do
+      {_lv, gathering} = open_studio(conn)
+      go_live(gathering)
+      {:ok, _listener, _html} = live(build_conn(), ~p"/gatherings/#{gathering.id}")
+      assert_receive {:listeners, %{count: 1}}, 1_000
 
-      html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+      assert has_element?(lv, "#on-air", "You're live")
+      assert has_element?(lv, "#crowd", "1 listening")
+    end
 
-      assert html =~ ~s(id="server-url-copy")
-      assert html =~ ~s(id="stream-key-copy")
-      assert html =~ Gatherings.server_url()
-      assert html =~ gathering.stream_key
+    # (A page that reconnects by itself shows how it went instead. LiveView
+    # reports that in "_mounts", which is always 0 in tests.)
+    test "after it ended: a new form", %{conn: conn} do
+      {_lv, gathering} = open_studio(conn)
+      go_live(gathering)
+      finish(gathering)
 
-      # The Server field on its own must never carry the stream key —
-      # that's exactly the value that, pasted alone, reproduces the bug.
-      refute Gatherings.server_url() =~ gathering.stream_key
+      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
+      assert has_element?(lv, "#setup")
+      assert has_element?(lv, "#past-#{gathering.id}")
+    end
+
+    test "never opens someone else's room", %{conn: conn} do
+      {_lv, gathering} = open_studio(conn)
+      {:ok, lv, html} = live(log_in_user(build_conn(), user_fixture()), ~p"/gatherings/new")
+      assert has_element?(lv, "#setup")
+      refute html =~ gathering.stream_key
     end
   end
 
-  describe "the broadcaster's live listener count" do
-    test "shows 0 while waiting, then the real count once listeners join and leave", %{
-      conn: conn
-    } do
-      broadcaster = user_fixture()
-      listener = user_fixture()
-
-      {:ok, studio_lv, _html} = live(log_in_user(conn, broadcaster), ~p"/gatherings/new")
-      html = studio_lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-      assert html =~ "rtmp://"
-
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-      Gatherings.mark_live!(gathering.id)
-
-      Phoenix.PubSub.broadcast(
-        Khenes.PubSub,
-        "gathering:#{gathering.id}",
-        {:gathering_live, gathering.id}
-      )
-
-      assert render(studio_lv) =~ "0 listeners"
-
-      {:ok, listener_lv, _html} =
-        live(log_in_user(build_conn(), listener), ~p"/gatherings/#{gathering.id}")
-
-      # presence_diff is async across processes; give it a moment to land.
-      Process.sleep(50)
-      html = render(studio_lv)
-      assert html =~ "1 listener"
-      refute html =~ "1 listeners"
-
-      GenServer.stop(listener_lv.pid)
-      Process.sleep(50)
-      assert render(studio_lv) =~ "0 listeners"
-    end
-
-    test "resuming into a Gathering with an already-connected listener shows the real count immediately",
-         %{conn: conn} do
-      user = user_fixture()
-      conn = log_in_user(conn, user)
-
-      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-      Gatherings.mark_live!(gathering.id)
-
-      other_listener = user_fixture()
-
-      {:ok, _listener_lv, _html} =
-        live(log_in_user(build_conn(), other_listener), ~p"/gatherings/#{gathering.id}")
-
-      Process.sleep(50)
-
-      {:ok, _resumed_lv, html} = live(build_conn() |> log_in_user(user), ~p"/gatherings/new")
-
-      assert html =~ "1 listener"
-    end
-  end
-
-  describe "the broadcaster's elapsed-time display" do
-    test "renders wired to the Gathering's real started_at once live", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-      Gatherings.mark_live!(gathering.id)
-
-      Phoenix.PubSub.broadcast(
-        Khenes.PubSub,
-        "gathering:#{gathering.id}",
-        {:gathering_live, gathering.id}
-      )
-
-      html = render(lv)
-      assert html =~ ~s(id="elapsed-timer")
-      assert html =~ ~s(phx-hook="ElapsedTimer")
-
-      started_at_ms = Gatherings.get!(gathering.id).started_at |> DateTime.to_unix(:millisecond)
-      assert html =~ ~s(data-started-at="#{started_at_ms}")
-    end
-
-    test "does not render before the Gathering is live", %{conn: conn} do
-      user = user_fixture()
-      {:ok, lv, _html} = live(log_in_user(conn, user), ~p"/gatherings/new")
-      html = lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      refute html =~ ~s(phx-hook="ElapsedTimer")
-    end
-  end
-
-  describe "resuming an existing Studio session" do
-    test "reopening the page (no id in the URL) drops the broadcaster back into their existing Gathering, not a blank form",
-         %{conn: conn} do
-      user = user_fixture()
-      conn = log_in_user(conn, user)
-
-      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      assert [gathering] = Khenes.Repo.all(Khenes.Gatherings.Gathering)
-
-      {:ok, _resumed_lv, html} = live(build_conn() |> log_in_user(user), ~p"/gatherings/new")
-
-      assert html =~ Gatherings.ingest_url(gathering)
-      assert html =~ "Waiting for your broadcast to start"
-      refute html =~ "Open the studio"
-
-      # Still exactly one Gathering — resuming must never mint a second
-      # stream key alongside the one already handed to an encoder.
-      assert Khenes.Repo.aggregate(Khenes.Gatherings.Gathering, :count) == 1
-    end
-
-    test "a resumed session reflects that the Gathering is already live", %{conn: conn} do
-      user = user_fixture()
-      conn = log_in_user(conn, user)
-
-      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-      Gatherings.mark_live!(gathering.id)
-
-      {:ok, _lv, html} = live(build_conn() |> log_in_user(user), ~p"/gatherings/new")
-
-      assert html =~ "You&#39;re live"
-      refute html =~ "Waiting for your broadcast to start"
-    end
-
-    test "a resumed session still carries the transcript already gathered so far", %{conn: conn} do
-      user = user_fixture()
-      conn = log_in_user(conn, user)
-
-      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-
-      Khenes.Transcripts.append_live_segment!(gathering.id, %{
-        text: "Welcome everyone to the gathering",
-        start_ms: 0,
-        end_ms: 2000
-      })
-
-      {:ok, _lv, html} = live(build_conn() |> log_in_user(user), ~p"/gatherings/new")
-
-      assert html =~ "Welcome everyone to the gathering"
-    end
-
-    test "a resumed session's browser-broadcast token still authorizes that Gathering", %{
-      conn: conn
-    } do
-      user = user_fixture()
-      conn = log_in_user(conn, user)
-
-      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-
-      {:ok, _lv, html} = live(build_conn() |> log_in_user(user), ~p"/gatherings/new")
-      [_, token] = Regex.run(~r/data-token="([^"]+)"/, html)
-
-      assert {:ok, socket} = Phoenix.ChannelTest.connect(UserSocket, %{"token" => token})
-
-      assert {:ok, _reply, _socket} =
-               subscribe_and_join(socket, BroadcastChannel, "broadcast:#{gathering.id}", %{})
-    end
-
-    test "once the Gathering has ended, reopening the page shows a fresh blank form again", %{
-      conn: conn
-    } do
-      user = user_fixture()
-      conn = log_in_user(conn, user)
-
-      {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-      Gatherings.mark_live!(gathering.id)
-      Gatherings.mark_ended!(gathering.id)
-
-      {:ok, _lv, html} = live(build_conn() |> log_in_user(user), ~p"/gatherings/new")
-
-      assert html =~ "Open the studio"
-      refute html =~ Gatherings.ingest_url(gathering)
-    end
-
-    test "a different user reopening the page never resumes someone else's Gathering", %{
-      conn: conn
-    } do
-      broadcaster = user_fixture()
-      other_user = user_fixture()
-
-      {:ok, lv, _html} = live(log_in_user(conn, broadcaster), ~p"/gatherings/new")
-      lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-      gathering = hd(Khenes.Repo.all(Khenes.Gatherings.Gathering))
-
-      {:ok, _lv, html} = live(build_conn() |> log_in_user(other_user), ~p"/gatherings/new")
-
-      assert html =~ "Open the studio"
-      refute html =~ Gatherings.ingest_url(gathering)
-    end
-  end
-
-  defp extract_stream_key(html) do
-    [_, key] = Regex.run(~r{rtmp://[^/]+/live/([^\s<]+)}, html)
-    key
-  end
+  defp current_user_id(lv), do: :sys.get_state(lv.pid).socket.assigns.user.id
 end

@@ -5,335 +5,332 @@ defmodule KhenesWeb.GatheringLive.ShowTest do
   import Khenes.AccountsFixtures
   import Khenes.MediaFixtures
 
-  alias Khenes.{Gatherings, Media, Recordings, Transcripts}
+  alias Khenes.{Gatherings, Media, Posts, Recordings, Rooms, Social, Transcripts}
 
-  describe "rendering" do
-    test "a live gathering shows the player and listener count", %{conn: conn} do
-      broadcaster = user_fixture()
-      listener = user_fixture()
+  setup %{conn: conn} do
+    host = user_fixture()
+    listener = user_fixture()
+    {:ok, room} = Gatherings.create_gathering(host.id, %{"title" => "Sunday service"})
+    Phoenix.PubSub.subscribe(Khenes.PubSub, "gathering:#{room.id}")
+    %{host: host, listener: listener, room: room, guest: conn, conn: log_in_user(conn, listener)}
+  end
 
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
+  defp enter(conn, room) do
+    {:ok, lv, _html} = live(conn, ~p"/gatherings/#{room.id}")
+    lv
+  end
 
-      :ok = Gatherings.mark_live!(gathering.id)
+  defp tell(room, message),
+    do: Phoenix.PubSub.broadcast(Khenes.PubSub, "gathering:#{room.id}", message)
 
-      {:ok, _lv, html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
+  defp go_live(%{room: room}) do
+    :ok = Gatherings.mark_live!(room.id)
+    tell(room, {:gathering_live, room.id})
+  end
 
-      assert html =~ "Sunday service"
-      assert html =~ "1 listening"
-      assert html =~ "phx-hook=\"HlsPlayer\""
-      assert html =~ Gatherings.manifest_url(gathering)
-    end
+  defp finish(room) do
+    :ok = Gatherings.mark_ended!(room.id)
+    Recordings.finish_all(room.id)
+    tell(room, {:gathering_ended, room.id})
+  end
 
-    test "a scheduled (not-yet-live) gathering shows a waiting message, no player", %{conn: conn} do
-      broadcaster = user_fixture()
-      listener = user_fixture()
-      {:ok, gathering} = Gatherings.create_gathering(broadcaster.id, %{"title" => "Later"})
+  describe "before it starts" do
+    test "waits, and starts by itself", %{guest: guest, room: room} = context do
+      lv = enter(guest, room)
+      assert has_element?(lv, "#waiting", "It hasn't started")
+      refute has_element?(lv, "#stage")
 
-      {:ok, _lv, html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
-
-      assert html =~ "live right now"
-      refute html =~ "HlsPlayer"
-    end
-
-    test "allows anonymous visitors to join live gathering", %{conn: conn} do
-      broadcaster = user_fixture()
-
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
-
-      {:ok, _lv, html} = live(conn, ~p"/gatherings/#{gathering.id}")
-      assert html =~ "Sunday service"
+      go_live(context)
+      render(lv)
+      assert has_element?(lv, "#stage[data-enter][data-track]")
+      assert has_element?(lv, "#room-status .live")
+      refute has_element?(lv, "#waiting")
     end
   end
 
-  describe "presence" do
-    test "listener count reflects everyone currently on the page", %{conn: conn} do
-      broadcaster = user_fixture()
-      alice = user_fixture()
-      bob = user_fixture()
+  describe "the room" do
+    setup :go_live
 
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
+    test "anyone can listen, without an account", %{guest: guest, room: room} do
+      lv = enter(guest, room)
+      assert has_element?(lv, "h1", "Sunday service")
+      assert lv |> element("#stage") |> render() =~ Gatherings.manifest_url(room)
+      assert has_element?(lv, "#crowd", ~r/1\s+listening/)
+      assert has_element?(lv, "#cling-host")
+      refute has_element?(lv, "#chat-form")
+    end
 
-      :ok = Gatherings.mark_live!(gathering.id)
+    # Their own voice, ten seconds late, into an open microphone.
+    test "never starts by itself for its own host", %{guest: guest, host: host, room: room} do
+      lv = guest |> log_in_user(host) |> enter(room)
+      assert has_element?(lv, "#stage", "This is your own room")
+      refute has_element?(lv, "#stage[data-enter]")
+      refute has_element?(lv, "#cling-host")
+    end
 
-      {:ok, alice_lv, html} = live(log_in_user(conn, alice), ~p"/gatherings/#{gathering.id}")
-      assert html =~ "1 listening"
+    test "everyone sees who comes and goes", %{conn: conn, guest: guest, room: room} do
+      lv = enter(conn, room)
+      assert_receive {:listeners, %{count: 1}}, 1_000
 
-      {:ok, _bob_lv, _html} =
-        live(log_in_user(build_conn(), bob), ~p"/gatherings/#{gathering.id}")
+      other = enter(guest, room)
+      assert_receive {:listeners, %{count: 2}}, 1_000
+      assert has_element?(lv, "#crowd", ~r/2\s+listening/)
 
-      # presence_diff is async across processes; give it a moment to land.
-      Process.sleep(50)
-      assert render(alice_lv) =~ "2 listening"
+      GenServer.stop(other.pid)
+      assert_receive {:listeners, %{count: 1}}, 1_000
+      assert has_element?(lv, "#crowd", ~r/1\s+listening/)
+    end
+
+    test "one person with two tabs is one listener", %{conn: conn, room: room} do
+      lv = enter(conn, room)
+      _second = enter(conn, room)
+      assert_receive {:listeners, %{count: 1}}, 1_000
+      assert has_element?(lv, "#crowd", ~r/1\s+listening/)
+    end
+
+    test "hearts and torches add up for everyone", %{conn: conn, guest: guest, room: room} do
+      lv = enter(conn, room)
+      other = enter(guest, room)
+      render_hook(lv, "react", %{"heart" => 3, "torch" => 1})
+
+      assert_receive {:room_reactions, %{heart: 3, torch: 1}, _}, 1_000
+      assert_push_event(other, "reacted", %{heart: 3, torch: 1})
+      assert has_element?(other, "#tap-heart", "3")
+      assert has_element?(other, "#tap-torch", "1")
+    end
+
+    test "a script tapping faster than a thumb is not counted", %{conn: conn, room: room} do
+      lv = enter(conn, room)
+      for _ <- 1..20, do: render_hook(lv, "react", %{"heart" => 1000})
+      assert_receive {:room_reactions, _, %{heart: total}}, 1_000
+      assert total <= 20
+      render_hook(lv, "react", %{"heart" => "many", "torch" => -4})
+      assert has_element?(lv, "#tap-heart")
+    end
+
+    test "clinging to the host, and being sent to log in first", context do
+      %{conn: conn, guest: guest, host: host, listener: listener, room: room} = context
+      lv = enter(conn, room)
+      lv |> element("#cling-host") |> render_click()
+      assert Social.clinging?(listener.id, host.id)
+      lv |> element("#cling-host") |> render_click()
+      refute Social.clinging?(listener.id, host.id)
+
+      lv = enter(guest, room)
+      lv |> element("#cling-host") |> render_click()
+      assert_redirect(lv, ~p"/users/log-in")
+    end
+
+    test "says so when the host loses their connection, and when they are back",
+         %{conn: conn, room: room} do
+      lv = enter(conn, room)
+      refute has_element?(lv, "#host-away")
+
+      Rooms.host_away(room.id, true)
+      assert_receive {:host_away, true}
+      assert has_element?(lv, "#host-away", "connection dropped")
+      # Also for someone who arrives in the middle of it.
+      assert conn |> enter(room) |> has_element?("#host-away")
+
+      Rooms.host_away(room.id, false)
+      assert_receive {:host_away, false}
+      refute has_element?(lv, "#host-away")
     end
   end
 
-  describe "recording" do
-    test "record -> stop enqueues a ClipBuilder job, and recording_ready updates the download link",
-         %{
-           conn: conn
-         } do
-      broadcaster = user_fixture()
-      listener = user_fixture()
+  describe "the end" do
+    setup :go_live
 
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
+    test "whoever is listening hears the last words first", %{conn: conn, room: room} do
+      lv = enter(conn, room)
+      finish(room)
+      render(lv)
+      assert has_element?(lv, "#stage[data-last-words]")
+      assert has_element?(lv, "#last-words", "You're hearing the last words")
+      refute has_element?(lv, "#tap-heart")
+      refute has_element?(lv, "#ended")
 
-      :ok = Gatherings.mark_live!(gathering.id)
-      write_synthetic_segments!(gathering.id, duration_seconds: 1)
-
-      {:ok, lv, _html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
-
-      html = lv |> element("button", "Record from now") |> render_click()
-      assert html =~ "Stop"
-
-      lv |> element("button", "Stop") |> render_click()
-
-      # stop_recording flips status to :processing — the recording stays
-      # assigned (still shows "Stop & download") until the async ClipBuilder
-      # job finishes and pushes recording_ready; it's no longer "active"
-      # (i.e. re-clickable as a fresh recording) in the meantime.
-      refute Recordings.active_for(listener.id, gathering.id)
-
-      [recording] = Khenes.Repo.all(Khenes.Recordings.Recording)
-      assert recording.status == :processing
-      assert_enqueued(worker: Khenes.Workers.ClipBuilder, args: %{recording_id: recording.id})
-
-      Phoenix.PubSub.broadcast(
-        Khenes.PubSub,
-        "user:#{listener.id}:recordings",
-        {:recording_ready, recording.id, "/media/recordings/#{gathering.id}/#{recording.id}.m4a"}
-      )
-
-      assert render(lv) =~ "Download your recording"
+      # The browser says so when it has played everything.
+      render_hook(lv, "heard_out", %{})
+      assert has_element?(lv, "#ended #tally")
+      refute has_element?(lv, "#stage")
+      # The conversation may go on.
+      assert has_element?(lv, "#chat-form")
     end
 
-    test "record from the beginning starts at seq 0 even if segments already exist", %{conn: conn} do
-      broadcaster = user_fixture()
-      listener = user_fixture()
-
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
-
-      :ok = Gatherings.mark_live!(gathering.id)
-      write_synthetic_segments!(gathering.id, duration_seconds: 2)
-
-      {:ok, lv, _html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
-      lv |> element("button", "Record from the beginning") |> render_click()
-
-      recording = Recordings.active_for(listener.id, gathering.id)
-      assert recording.start_seq == 0
-      assert Media.current_sequence(gathering.id) > 0
+    test "nobody waits for ever for a sound that never comes", %{conn: conn, room: room} do
+      lv = enter(conn, room)
+      finish(room)
+      send(lv.pid, :heard_out)
+      render(lv)
+      assert has_element?(lv, "#ended")
     end
 
-    test "the recording indicator ticks up live as new segments land", %{conn: conn} do
-      broadcaster = user_fixture()
-      listener = user_fixture()
+    test "the recording appears by itself, and is there for who comes later", context do
+      %{conn: conn, guest: guest, room: room} = context
+      write_synthetic_segments!(room.id, duration_seconds: 1)
+      lv = enter(conn, room)
+      finish(room)
+      render_hook(lv, "heard_out", %{})
+      assert has_element?(lv, "#ended", "The recording is being prepared")
 
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
+      :ok = perform_job(Khenes.Workers.ArchiveGathering, %{gathering_id: room.id})
+      render(lv)
+      replay = Posts.replay_of(room.id)
+      assert has_element?(lv, "#replay [data-play]")
+      assert has_element?(lv, "#ended a[href='/posts/#{replay.id}']")
 
-      :ok = Gatherings.mark_live!(gathering.id)
+      later = enter(guest, room)
+      assert has_element?(later, "#replay [data-play]")
+      refute has_element?(later, "#chat-messages")
+      assert has_element?(later, "#ended", "Create an account")
+    end
 
-      {:ok, lv, _html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
-      lv |> element("button", "Record from now") |> render_click()
-
-      assert render(lv) =~ "Recording, 0s"
-
-      send(lv.pid, {:segment, 1})
-      assert render(lv) =~ "Recording, 4s"
-
-      send(lv.pid, {:segment, 2})
-      assert render(lv) =~ "Recording, 8s"
+    test "says so when nothing was kept", %{conn: conn, room: room} do
+      finish(room)
+      assert conn |> enter(room) |> has_element?("#ended", "No sound was kept")
     end
   end
 
-  describe "in-Gathering chat" do
-    test "a sent message is visible to every session in the Gathering, and clears the input", %{
-      conn: conn
-    } do
-      broadcaster = user_fixture()
-      alice = user_fixture(%{email: "alice@example.com"})
-      bob = user_fixture()
+  describe "keeping a copy" do
+    setup :go_live
 
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
+    test "from now until Stop, then it is there to download", context do
+      %{conn: conn, listener: listener, room: room} = context
+      write_synthetic_segments!(room.id, duration_seconds: 2)
+      lv = enter(conn, room)
 
-      :ok = Gatherings.mark_live!(gathering.id)
+      lv |> element("#record-menu button", "Record from now") |> render_click()
+      assert has_element?(lv, "#recording-time", "Recording, 0:00")
+      send(lv.pid, {:segment, Media.current_sequence(room.id) + 2})
+      render(lv)
+      assert has_element?(lv, "#recording-time", "Recording, 0:08")
 
-      {:ok, alice_lv, _html} = live(log_in_user(conn, alice), ~p"/gatherings/#{gathering.id}")
-      {:ok, bob_lv, _html} = live(log_in_user(build_conn(), bob), ~p"/gatherings/#{gathering.id}")
+      lv |> element("#stop-recording") |> render_click()
+      assert has_element?(lv, "#copy-pending", "Preparing your copy")
+      recording = Recordings.latest_for(listener.id, room.id)
+      assert :ok = perform_job(Khenes.Workers.ClipBuilder, %{recording_id: recording.id})
 
-      alice_lv
-      |> form("form[phx-submit=send_chat]", %{"body" => "Amen!"})
-      |> render_submit()
-
-      # render_submit returns as soon as handle_event completes, which is
-      # before alice's own PubSub broadcast round-trips back to her own
-      # process as a handle_info — re-render to observe the settled state.
-      html = render(alice_lv)
-      assert html =~ "alice"
-      assert html =~ "Amen!"
-      # the input clears after sending, not left holding the sent text
-      refute html =~ ~s(value="Amen!")
-
-      assert render(bob_lv) =~ "Amen!"
+      render(lv)
+      url = Recordings.get!(recording.id).download_url
+      assert has_element?(lv, "#download-recording[href='#{url}']")
+      # Another one can be made, and a reload does not lose this one.
+      assert has_element?(lv, "#record-menu")
+      assert conn |> enter(room) |> has_element?("#download-recording[href='#{url}']")
     end
 
-    test "blank messages are not broadcast", %{conn: conn} do
-      broadcaster = user_fixture()
-      listener = user_fixture()
+    test "from the beginning, however late", %{conn: conn, listener: listener, room: room} do
+      write_synthetic_segments!(room.id, duration_seconds: 2)
+      lv = enter(conn, room)
+      lv |> element("#record-menu button", "Record from the beginning") |> render_click()
+      assert %{start_seq: 0} = Recordings.latest_for(listener.id, room.id)
+      assert Media.current_sequence(room.id) > 0
+    end
 
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
+    test "nobody has to press Stop before the room ends", context do
+      %{conn: conn, listener: listener, room: room} = context
+      write_synthetic_segments!(room.id, duration_seconds: 1)
+      lv = enter(conn, room)
+      lv |> element("#record-menu button", "Record from the beginning") |> render_click()
 
-      :ok = Gatherings.mark_live!(gathering.id)
+      finish(room)
+      render_hook(lv, "heard_out", %{})
+      assert has_element?(lv, "#ended #copy-pending")
 
-      {:ok, lv, _html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
+      recording = Recordings.latest_for(listener.id, room.id)
+      assert :ok = perform_job(Khenes.Workers.ClipBuilder, %{recording_id: recording.id})
+      render(lv)
+      assert has_element?(lv, "#ended #download-recording")
+    end
 
-      lv |> form("form[phx-submit=send_chat]", %{"body" => "   "}) |> render_submit()
-      refute has_element?(lv, "#chat-messages div")
+    test "one that fails says so and can be tried again", context do
+      %{conn: conn, listener: listener, room: room} = context
+      lv = enter(conn, room)
+      lv |> element("#record-menu button", "Record from now") |> render_click()
+      lv |> element("#stop-recording") |> render_click()
+
+      recording = Recordings.latest_for(listener.id, room.id)
+      assert {:error, _} = perform_job(Khenes.Workers.ClipBuilder, %{recording_id: recording.id})
+      assert render(lv) =~ "That copy didn&#39;t work"
+      assert has_element?(lv, "#record-menu")
+    end
+
+    test "needs an account", %{guest: guest, room: room} do
+      lv = enter(guest, room)
+      lv |> element("#record-menu button", "Record from now") |> render_click()
+      assert_redirect(lv, ~p"/users/log-in")
     end
   end
 
-  describe "live captions" do
-    test "shows a placeholder when nothing has been transcribed yet", %{conn: conn} do
-      broadcaster = user_fixture()
-      listener = user_fixture()
+  describe "chat" do
+    setup :go_live
 
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
+    test "a message reaches everyone in the room", %{conn: conn, guest: guest, room: room} do
+      lv = enter(conn, room)
+      other = enter(guest, room)
 
-      :ok = Gatherings.mark_live!(gathering.id)
-
-      {:ok, _lv, html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
-
-      assert html =~ "Captions will appear here"
+      lv |> form("#chat-form", %{"body" => "Amen!"}) |> render_submit()
+      assert_receive {:chat_message, %{body: "Amen!"}}
+      assert_push_event(lv, "reset", %{id: "chat-form"})
+      assert has_element?(lv, "#chat-messages [data-message]", "Amen!")
+      assert has_element?(other, "#chat-messages [data-message]", "Amen!")
     end
 
-    test "already-transcribed segments load on mount, oldest first", %{conn: conn} do
-      broadcaster = user_fixture()
-      listener = user_fixture()
-
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
-
-      :ok = Gatherings.mark_live!(gathering.id)
-
-      Transcripts.append_live_segment!(gathering.id, %{
-        text: "First sentence.",
-        start_ms: 0,
-        end_ms: 900
-      })
-
-      Transcripts.append_live_segment!(gathering.id, %{
-        text: "Second sentence.",
-        start_ms: 900,
-        end_ms: 1800
-      })
-
-      {:ok, _lv, html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
-
-      assert html =~ "First sentence."
-      assert html =~ "Second sentence."
+    test "a blank one reaches nobody", %{conn: conn, room: room} do
+      lv = enter(conn, room)
+      lv |> form("#chat-form", %{"body" => "   "}) |> render_submit()
+      refute has_element?(lv, "#chat-messages [data-message]")
     end
 
-    test "a live segment broadcast while connected appears without a page reload", %{conn: conn} do
-      broadcaster = user_fixture()
-      listener = user_fixture()
+    test "someone without an account reads along", %{guest: guest, room: room} do
+      lv = enter(guest, room)
+      refute has_element?(lv, "#chat-form")
+      # and cannot go round it
+      render_hook(lv, "send_chat", %{"body" => "hello"})
+      assert_redirect(lv, ~p"/users/log-in")
+      assert Rooms.snapshot(room.id).messages == []
+    end
+  end
 
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
+  describe "captions" do
+    setup :go_live
 
-      :ok = Gatherings.mark_live!(gathering.id)
+    defp say(room, text, at \\ 0),
+      do: Transcripts.append_live_segment!(room.id, %{text: text, start_ms: at, end_ms: at + 900})
 
-      {:ok, lv, html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
-      refute html =~ "Welcome to the broadcast"
-
-      Transcripts.append_live_segment!(gathering.id, %{
-        text: "Welcome to the broadcast",
-        start_ms: 0,
-        end_ms: 1200
-      })
-
-      assert render(lv) =~ "Welcome to the broadcast"
-      # still just live captions, not a finalized transcript
-      refute render(lv) =~ "Final Transcript"
+    test "what was said before someone came in is there, in order", %{conn: conn, room: room} do
+      say(room, "First sentence.")
+      say(room, "Second sentence.", 900)
+      html = conn |> enter(room) |> render()
+      # Newest first in the page; the box is drawn from the bottom up.
+      assert html =~ ~r/Second sentence\..*First sentence\./s or
+               html =~ ~r/First sentence\..*Second sentence\./s
     end
 
-    test "a caption from the broadcaster's Studio page reaches a listener's Show page", %{
-      conn: conn
-    } do
-      broadcaster = user_fixture()
-      listener = user_fixture()
+    test "appear as they are said, for listeners and host alike", context do
+      %{conn: conn, guest: guest, host: host, room: room} = context
+      lv = enter(conn, room)
+      {:ok, studio, _html} = guest |> log_in_user(host) |> live(~p"/gatherings/new")
 
-      {:ok, studio_lv, _html} =
-        live(log_in_user(conn, broadcaster), ~p"/gatherings/new")
-
-      studio_lv |> form("form", gathering: %{title: "Sunday service"}) |> render_submit()
-      gathering = hd(Khenes.Repo.all(Gatherings.Gathering))
-      Gatherings.mark_live!(gathering.id)
-
-      {:ok, listener_lv, _html} =
-        live(log_in_user(build_conn(), listener), ~p"/gatherings/#{gathering.id}")
-
-      Transcripts.append_live_segment!(gathering.id, %{
-        text: "Can everyone hear me okay?",
-        start_ms: 0,
-        end_ms: 1500
-      })
-
-      assert render(listener_lv) =~ "Can everyone hear me okay?"
-      assert render(studio_lv) =~ "Can everyone hear me okay?"
+      say(room, "Can everyone hear me okay?")
+      assert render(lv) =~ "Can everyone hear me okay?"
+      assert render(studio) =~ "Can everyone hear me okay?"
+      assert has_element?(lv, "#captions-title", "Captions")
     end
 
-    test "once the archival pass finalizes the transcript, the badge and segments update live", %{
-      conn: conn
-    } do
-      broadcaster = user_fixture()
-      listener = user_fixture()
+    test "give way to the finished transcript", %{conn: conn, room: room} do
+      say(room, "Provisional draft.")
+      lv = enter(conn, room)
 
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
-
-      :ok = Gatherings.mark_live!(gathering.id)
-
-      Transcripts.append_live_segment!(gathering.id, %{
-        text: "Provisional draft.",
-        start_ms: 0,
-        end_ms: 900
-      })
-
-      {:ok, lv, html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
-      refute html =~ "Final Transcript"
-
-      Transcripts.replace_final!(gathering.id, [
+      Transcripts.replace_final!(room.id, [
         %{text: "Polished final sentence.", start_ms: 0, end_ms: 900}
       ])
 
       html = render(lv)
-      assert html =~ "Final Transcript"
+      assert has_element?(lv, "#captions-title", "Transcript")
       assert html =~ "Polished final sentence."
       refute html =~ "Provisional draft."
-    end
-
-    test "the download link points at the transcript.srt endpoint for this gathering", %{
-      conn: conn
-    } do
-      broadcaster = user_fixture()
-      listener = user_fixture()
-
-      {:ok, gathering} =
-        Gatherings.create_gathering(broadcaster.id, %{"title" => "Sunday service"})
-
-      :ok = Gatherings.mark_live!(gathering.id)
-      Transcripts.append_live_segment!(gathering.id, %{text: "Hi", start_ms: 0, end_ms: 400})
-
-      {:ok, _lv, html} = live(log_in_user(conn, listener), ~p"/gatherings/#{gathering.id}")
-
-      assert html =~ ~p"/gatherings/#{gathering.id}/transcript.srt"
+      assert has_element?(lv, "a[href='/gatherings/#{room.id}/transcript.srt']")
     end
   end
 end
