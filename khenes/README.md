@@ -53,6 +53,15 @@ LLM-quality-dependent test suite.
   what was missed when it is back; `Khenes.Media.BrowserBroadcastBridge` waits
   for a minute. An encoder such as OBS has no such memory: when it disconnects,
   the Gathering ends.
+- **A restart ends the rooms that are on the air, and keeps what was heard.** They
+  cannot be picked up again, so each is ended as soon as its host is back, or
+  within two minutes by `Khenes.Workers.EndAbandonedRooms`, and gets its recording.
+- **Lists of posts** (the feed, a profile) are `KhenesWeb.PostLive.List`. Someone
+  else's new post waits behind a button, so nothing moves under a reader's thumb;
+  one's own appears at once. Whoever comes back, by the Back button or after a
+  lost connection, finds the list as long as it was and at the same place.
+- **A heart shows before the server answers** (`assets/js/ui/press.js`), and what
+  is written but not published is kept in the browser until it is.
 - **Ending keeps the last words.** `Khenes.Media.GatheringPipeline.stop/1` closes
   the input and lets everything already inside be written down.
 - **Is it working?** `mix khenes.engagement` prints how much people listen, come back
@@ -61,13 +70,14 @@ LLM-quality-dependent test suite.
 ## Checks
 
 ```
-mix precommit                        # compile, format, Elixir and JS tests
-node scripts/browser/studio.mjs      # a whole broadcast in a real browser
-node scripts/browser/screenshots.mjs # every page, phone and desktop, light and dark
-scripts/release_smoke_test.sh        # the production build
+mix precommit                         # compile, format, Elixir and JS tests
+node scripts/browser/studio.mjs       # a whole broadcast in a real browser
+node scripts/browser/interactions.mjs # writing, hearts, comments, listening, lost lines
+node scripts/browser/screenshots.mjs  # every page, phone and desktop, light and dark
+scripts/release_smoke_test.sh         # the production build
 ```
 
-The two browser checks need Chrome, Node 22 or newer, ffmpeg, and a running
+The browser checks need Chrome, Node 22 or newer, ffmpeg, and a running
 server with the content of `scripts/demo_seed.exs`. Use a database of its own for
 that (`DEV_DB=khenes_design PORT=4321 RTMP_PORT=19351 mix phx.server`).
 

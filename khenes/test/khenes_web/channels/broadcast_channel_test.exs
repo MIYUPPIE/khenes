@@ -110,6 +110,15 @@ defmodule KhenesWeb.BroadcastChannelTest do
       :ok = Gatherings.mark_ended!(gathering.id)
       assert {:error, %{reason: "over"}} = broadcast_as(user, gathering)
     end
+
+    test "not into a room the server went down with: that one is ended", context do
+      # What a restart leaves behind: marked live, and nothing running.
+      :ok = Gatherings.mark_live!(context.gathering.id)
+
+      assert {:error, %{reason: "over"}} = broadcast_as(context.user, context.gathering)
+      assert Gatherings.get!(context.gathering.id).status == :ended
+      assert_receive {:gathering_ended, _}
+    end
   end
 
   describe "the sound" do

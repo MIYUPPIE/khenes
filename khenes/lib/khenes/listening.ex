@@ -120,6 +120,15 @@ defmodule Khenes.Listening do
     |> Enum.map(&{&1.post, &1.position_ms})
   end
 
+  @doc "Takes a recording off the list of what `user_id` has started."
+  def forget(user_id, post_id) do
+    Listen
+    |> where(user_id: ^user_id, post_id: ^post_id)
+    |> Repo.update_all(set: [position_ms: 0])
+
+    :ok
+  end
+
   @doc "How many different people have listened to each of `post_ids`."
   def counts_for(post_ids) do
     Listen

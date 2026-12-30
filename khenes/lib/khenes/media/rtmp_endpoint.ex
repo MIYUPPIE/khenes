@@ -11,9 +11,14 @@ defmodule Khenes.Media.RTMPEndpoint do
 
   require Logger
 
+  alias Khenes.Media.GatheringPipeline
+
   def handle_new_client(client_ref, _app, stream_key) do
     case Khenes.Gatherings.get_by_stream_key(stream_key) do
-      %{id: gathering_id, status: status} when status in [:scheduled, :live] ->
+      %{id: gathering_id, status: status} = gathering when status in [:scheduled, :live] ->
+        # An encoder that comes back after the server was down finds its room over.
+        if GatheringPipeline.end_if_abandoned(gathering), do: reject_connection()
+
         case Khenes.Media.GatheringSupervisor.start_gathering(gathering_id, client_ref) do
           # Membrane.Pipeline.start_link/3 returns {:ok, supervisor_pid, pipeline_pid} —
           # DynamicSupervisor.start_child/2 passes that 3-tuple straight through, so

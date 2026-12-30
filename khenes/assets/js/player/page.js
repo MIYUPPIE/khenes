@@ -6,6 +6,7 @@
 //     [data-time]           elapsed time (data-idle holds what it says otherwise)
 //     [data-left]           time remaining
 //     [data-rate]           speed button
+//     data-from=0..1        on the track: how far they had got before
 //   [data-playlist]         tracks inside it play one after another
 //   [data-autoplay]         a track that may start when it scrolls into view
 //   [data-transcript=id]    lines with data-at (seconds) that follow along
@@ -46,7 +47,9 @@ function paint() {
 function reset(el) {
   if (!el.dataset.touched) return
   delete el.dataset.touched
-  el.style.removeProperty("--at")
+  // Back to where they stopped the last time, if the page says.
+  if (el.dataset.from) el.style.setProperty("--at", el.dataset.from)
+  else el.style.removeProperty("--at")
   const time = el.querySelector("[data-time]")
   if (time) time.textContent = time.dataset.idle ?? ""
 }

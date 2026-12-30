@@ -21,6 +21,21 @@ defmodule KhenesWeb.NotificationTextTest do
     assert NotificationText.path(Map.put(@about, :type, :gathering_live)) == "/gatherings/g"
   end
 
+  test "a room that is over is not said to be live" do
+    live = Map.put(@about, :type, :gathering_live)
+    assert NotificationText.message(Map.put(live, :gathering, %{status: :live})) == "is live"
+    assert NotificationText.message(Map.put(live, :gathering, %{status: :ended})) == "was live"
+  end
+
+  test "every icon is one the stylesheet has" do
+    css = File.read!("lib/khenes_web/notification_text.ex")
+
+    for type <- Ecto.Enum.values(Notification, :type) do
+      # Tailwind only makes the ones it finds written out in full.
+      assert css =~ ~s("#{NotificationText.icon(Map.put(@about, :type, type))}")
+    end
+  end
+
   test "a torch is not a heart" do
     torch = %{@about | reaction_kind: :torch} |> Map.put(:type, :reaction)
     heart = %{@about | reaction_kind: :heart} |> Map.put(:type, :reaction)

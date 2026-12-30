@@ -16,7 +16,7 @@ defmodule Khenes.Notifications.Notification do
     field :reaction_kind, Ecto.Enum, values: [:heart, :torch]
     field :read_at, :utc_datetime
 
-    timestamps(type: :utc_datetime, updated_at: false)
+    timestamps(type: :utc_datetime_usec, updated_at: false)
   end
 
   def changeset(notification, attrs) do

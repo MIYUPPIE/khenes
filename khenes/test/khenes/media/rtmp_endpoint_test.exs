@@ -88,6 +88,17 @@ defmodule Khenes.Media.RTMPEndpointTest do
       refute_received {:unexpectedly_returned, _}
     end
 
+    test "ends the room of an encoder that comes back after the server was down" do
+      {:ok, gathering} = Gatherings.create_gathering(user_fixture().id, %{"title" => "Cut off"})
+      Gatherings.mark_live!(gathering.id)
+
+      {_pid, ref} = call_from_linked_client_process("live", gathering.stream_key)
+
+      assert_receive {:DOWN, ^ref, :process, _pid, :normal}, 2000
+      refute_received {:unexpectedly_returned, _}
+      assert Gatherings.get!(gathering.id).status == :ended
+    end
+
     test "matches the real-world OBS misconfiguration: whole path as app, empty stream key" do
       # Reproduces the exact shape from the crash report this test guards
       # against: an encoder that was given the combined ingest URL as its

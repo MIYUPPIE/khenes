@@ -1,54 +1,52 @@
 defmodule KhenesWeb.GatheringLive.Index do
-  @moduledoc "Browse Gatherings that are live right now — the 'Join Gathering' destination."
+  @moduledoc """
+  The rooms that are live now, and recordings of the latest ones, so that there
+  is always something to hear.
+  """
 
   use KhenesWeb, :live_view
 
-  alias Khenes.Gatherings
+  alias Khenes.Posts
+  alias KhenesWeb.OnAir
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok, assign(socket, :gatherings, Gatherings.list_live())}
+    {:ok,
+     socket
+     |> assign(page_title: "Live now", replays: Posts.recent_replays())
+     |> OnAir.follow()}
   end
+
+  @impl true
+  def handle_info(_message, socket), do: {:noreply, socket}
 
   @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope} active={:live}>
       <div class="mx-auto max-w-2xl">
-        <.page_header title="Live now" subtitle="Rooms broadcasting at this moment.">
+        <h1 class="title pb-6">Live now</h1>
+
+        <div :if={@on_air != []} id="rooms" class="rows">
+          <.room_row :for={room <- @on_air} room={room} />
+        </div>
+
+        <.empty_state :if={@on_air == []} title="No one is live right now.">
+          Rooms appear here by themselves the moment they open. You can open one too: all it takes
+          is this browser and your voice.
           <:actions>
-            <.link navigate={~p"/gatherings/new"} class="btn btn-primary btn-sm">
+            <.link navigate={~p"/gatherings/new"} class="btn btn-primary">
               <.icon name="hero-microphone" /> Go live
             </.link>
           </:actions>
-        </.page_header>
-
-        <.empty_state :if={@gatherings == []} title="No one is live right now.">
-          Be the first to start a Gathering and go live with your voice from your browser.
-          <:actions>
-            <.link navigate={~p"/gatherings/new"} class="btn">Start broadcasting</.link>
-          </:actions>
         </.empty_state>
 
-        <div :if={@gatherings != []} class="rows">
-          <.link
-            :for={gathering <- @gatherings}
-            navigate={~p"/gatherings/#{gathering.id}"}
-            class="row"
-          >
-            <.avatar
-              avatar_url={gathering.user.profile.avatar_url}
-              display_name={gathering.user.profile.display_name}
-              size="size-14"
-            />
-            <span class="flex-1 min-w-0">
-              <span class="live">Live</span>
-              <span class="row-title heading block truncate">{gathering.title}</span>
-              <span class="meta block truncate">{gathering.user.profile.display_name}</span>
-            </span>
-            <span class="btn btn-sm shrink-0">Join</span>
-          </.link>
-        </div>
+        <section :if={@replays != []} id="replays" class="pt-10" aria-labelledby="replays-title">
+          <h2 id="replays-title" class="heading pb-3">Hear what you missed</h2>
+          <div class="rows" data-playlist>
+            <.recording_row :for={post <- @replays} id={"replay-#{post.id}"} post={post} />
+          </div>
+        </section>
       </div>
     </Layouts.app>
     """

@@ -10,7 +10,7 @@ defmodule Khenes.Posts.Comment do
 
     field :body, :string
 
-    timestamps(type: :utc_datetime, updated_at: false)
+    timestamps(type: :utc_datetime_usec, updated_at: false)
   end
 
   def changeset(comment, attrs) do

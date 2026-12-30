@@ -4,6 +4,9 @@ defmodule Khenes.Gatherings do
   ended). The media pipeline itself lives in `Khenes.Media.*` — this
   context only owns the row: who's broadcasting, under what stream key,
   and what state they're in.
+
+  `:rooms_changed` goes out on the topic `"gatherings"` when a room goes live,
+  ends or is renamed, for the pages that list them.
   """
 
   import Ecto.Query
@@ -66,22 +69,55 @@ defmodule Khenes.Gatherings do
       |> where(id: ^gathering_id)
       |> Repo.update_all(set: [status: :live, started_at: now])
 
+    rooms_changed()
+  end
+
+  defp rooms_changed do
+    Phoenix.PubSub.broadcast(Khenes.PubSub, "gatherings", :rooms_changed)
     :ok
   end
 
   @doc """
-  Flips a Gathering ended and keeps what the room added up to: listeners, the
-  most at once, and reactions. Called when the encoder disconnects.
+  Flips a Gathering ended and keeps what the room added up to (see
+  `keep_tally/2`). Called when the encoder disconnects.
+
+  Only the first call does anything. For any other the answer is
+  `:already_ended`, so whatever follows from an ending happens once.
   """
   def mark_ended!(gathering_id, ended_at \\ DateTime.utc_now(:second)) do
-    audience = gathering_id |> Rooms.close() |> Map.to_list()
+    tally = Rooms.close(gathering_id)
 
-    {1, _} =
-      Gathering
-      |> where(id: ^gathering_id)
-      |> Repo.update_all(set: [status: :ended, ended_at: ended_at] ++ audience)
+    Gathering
+    |> where([g], g.id == ^gathering_id and g.status != :ended)
+    |> at_least(tally)
+    |> Repo.update_all(set: [status: :ended, ended_at: ended_at])
+    |> case do
+      {1, _} -> rooms_changed()
+      {0, _} -> :already_ended
+    end
+  end
 
+  @doc """
+  Writes down what a live room has added up to so far: listeners, the most at
+  once, and reactions. The room itself only remembers; this is what is left of it
+  when the server goes down. A count never drops, because a room that was opened
+  again after that starts from nothing.
+  """
+  def keep_tally(gathering_id, tally) do
+    Gathering |> where(id: ^gathering_id) |> at_least(tally) |> Repo.update_all([])
     :ok
+  end
+
+  defp at_least(query, tally) do
+    from g in query,
+      update: [
+        set: [
+          listeners: fragment("greatest(?, ?)", g.listeners, ^tally.listeners),
+          peak_listeners: fragment("greatest(?, ?)", g.peak_listeners, ^tally.peak_listeners),
+          hearts: fragment("greatest(?, ?)", g.hearts, ^tally.hearts),
+          torches: fragment("greatest(?, ?)", g.torches, ^tally.torches)
+        ]
+      ]
   end
 
   @doc "The RTMP ingest URL a broadcaster points OBS/their encoder at."
@@ -126,12 +162,36 @@ defmodule Khenes.Gatherings do
 
   @doc """
   Gatherings on air right now, newest-started first. A room whose server went
-  down stays marked live with nothing playing, so rooms that have gone silent
-  are left out.
+  down stays marked live until `Khenes.Workers.EndAbandonedRooms` gets to it, so
+  rooms that have gone silent are left out.
   """
   def list_live do
-    since = DateTime.add(DateTime.utc_now(:second), -@silent_after_s)
+    with_last_heard()
+    |> where([g, s], coalesce(s.at, g.started_at) >= ^silent_since())
+    |> order_by([g], desc: g.started_at)
+    |> preload(user: :profile)
+    |> Repo.all()
+  end
 
+  @doc "The rest of the rooms marked live: `{id, when_last_heard}` of the silent ones."
+  def list_silent do
+    with_last_heard()
+    |> where([g, s], coalesce(s.at, g.started_at) < ^silent_since())
+    |> select([g, s], {g.id, type(coalesce(s.at, g.started_at), :utc_datetime)})
+    |> Repo.all()
+  end
+
+  @doc "When a room marked live last made a sound, or began if it never did."
+  def last_heard(gathering_id) do
+    with_last_heard()
+    |> where([g], g.id == ^gathering_id)
+    |> select([g, s], type(coalesce(s.at, g.started_at), :utc_datetime))
+    |> Repo.one()
+  end
+
+  defp silent_since, do: DateTime.add(DateTime.utc_now(:second), -@silent_after_s)
+
+  defp with_last_heard do
     last_segment =
       from s in GatheringSegment,
         where: s.gathering_id == parent_as(:room).id,
@@ -139,15 +199,11 @@ defmodule Khenes.Gatherings do
         limit: 1,
         select: %{at: s.inserted_at}
 
-    from(g in Gathering,
+    from g in Gathering,
       as: :room,
       left_lateral_join: s in subquery(last_segment),
       on: true,
-      where: g.status == :live and coalesce(s.at, g.started_at) >= ^since,
-      order_by: [desc: g.started_at]
-    )
-    |> preload(user: :profile)
-    |> Repo.all()
+      where: g.status == :live
   end
 
   def count_for_user(user_id) do
@@ -172,6 +228,7 @@ defmodule Khenes.Gatherings do
         {:gathering_renamed, gathering.title}
       )
 
+      rooms_changed()
       {:ok, gathering}
     end
   end

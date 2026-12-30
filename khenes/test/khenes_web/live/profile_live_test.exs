@@ -4,388 +4,292 @@ defmodule KhenesWeb.ProfileLiveTest do
   import Phoenix.LiveViewTest
   import Khenes.AccountsFixtures
 
-  alias Khenes.{Posts, Profiles, Social}
+  alias Khenes.{Gatherings, Posts, Profiles, Social}
 
   setup do
     %{alice: user_fixture(), bob: user_fixture()}
   end
 
-  describe "viewing a profile" do
-    test "anonymous visitor sees the hub with zeroed stats and a Cling button", %{
-      conn: conn,
-      bob: bob
-    } do
-      {:ok, _lv, html} = live(conn, ~p"/profile/#{bob.id}")
-
-      profile = Profiles.get_or_create!(bob)
-      assert html =~ profile.display_name
-      assert html =~ "Cling"
-      refute html =~ "hero-cog-6-tooth"
-      assert html =~ ~r/>\s*0\s*</
-    end
-
-    test "owner sees settings gear and the account menu, not a Cling button", %{
-      conn: conn,
-      alice: alice
-    } do
-      {:ok, _lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-
-      assert html =~ ~p"/users/settings"
-      assert html =~ ~p"/users/log-out"
-      refute html =~ ">Cling<"
-    end
-
-    test "an email address is shown to its owner and to nobody else", %{
-      conn: conn,
-      alice: alice,
-      bob: bob
-    } do
-      for viewer <- [conn, log_in_user(conn, bob)] do
-        {:ok, _lv, html} = live(viewer, ~p"/profile/#{alice.id}")
-        refute html =~ alice.email
-      end
-
-      {:ok, _lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-      assert html =~ alice.email
-    end
-
-    test "unknown profile id renders 404", %{conn: conn} do
-      assert_raise Ecto.NoResultsError, fn ->
-        live(conn, ~p"/profile/#{Ecto.UUID.generate()}")
-      end
-    end
-
-    test "renders all three post kinds as compact rows", %{conn: conn, alice: alice} do
-      {:ok, _} = Posts.create_tiding(alice.id, %{"body" => "a tiding"})
-
-      {:ok, _} =
-        Posts.create_image_post(alice.id, %{"title" => "an image post"}, [
-          %{url: "/uploads/a.jpg", byte_size: 1}
-        ])
-
-      {:ok, _} =
-        Posts.create_audio_post(
-          alice.id,
-          %{"title" => "an audio post", "duration_ms" => 180_000},
-          %{url: "/uploads/clip.m4a", byte_size: 1}
-        )
-
-      {:ok, _lv, html} = live(conn, ~p"/profile/#{alice.id}")
-
-      assert html =~ "a tiding"
-      assert html =~ "an image post"
-      assert html =~ "1 Image"
-      assert html =~ "an audio post"
-      assert html =~ "Listen: 3:00"
-    end
+  # `viewer` nil is someone without an account.
+  defp open(conn, viewer, owner, query \\ %{}) do
+    conn = if viewer, do: log_in_user(conn, viewer), else: conn
+    {:ok, lv, _html} = live(conn, ~p"/profile/#{owner.id}?#{query}")
+    lv
   end
 
-  describe "the circular post-preview strip" do
-    test "the owner sees a leading + circle that opens the tiding composer", %{
-      conn: conn,
-      alice: alice
-    } do
-      {:ok, lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-      refute has_element?(lv, "textarea[name='tiding[body]']")
-      assert html =~ "hero-plus"
-
-      lv |> element("button.rounded-full[phx-value-kind=tiding]") |> render_click()
-      assert has_element?(lv, "textarea[name='tiding[body]']")
-    end
-
-    test "a visitor with no posts and not the owner sees no strip at all", %{
-      conn: conn,
-      alice: alice,
-      bob: bob
-    } do
-      {:ok, _lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{bob.id}")
-      refute html =~ "hero-plus"
-    end
-
-    test "each post in the strip links to its own detail page", %{conn: conn, alice: alice} do
-      {:ok, post} = Posts.create_tiding(alice.id, %{"body" => "a tiding"})
-
-      {:ok, _lv, html} = live(conn, ~p"/profile/#{alice.id}")
-      assert html =~ ~p"/posts/#{post.id}"
-    end
-  end
-
-  describe "clinging" do
-    test "an anonymous visitor clicking Cling is redirected to log in", %{conn: conn, bob: bob} do
-      {:ok, lv, _html} = live(conn, ~p"/profile/#{bob.id}")
-
-      {:error, {:live_redirect, %{to: to}}} =
-        lv |> element("button", "Cling") |> render_click()
-
-      assert to == ~p"/users/log-in"
-    end
-
-    test "a signed-in visitor can cling and uncling, with the button and stats flipping live", %{
-      conn: conn,
-      alice: alice,
-      bob: bob
-    } do
-      {:ok, lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{bob.id}")
-      refute html =~ "Clinging"
-
-      html = lv |> element("button", "Cling") |> render_click()
-      assert html =~ "Clinging"
-      assert Social.clinging?(alice.id, bob.id)
-
-      html = lv |> element("button", "Clinging") |> render_click()
-      refute html =~ "Clinging"
-      refute Social.clinging?(alice.id, bob.id)
-    end
-
-    test "stats update live when someone clings from another session (PubSub)", %{
-      conn: conn,
-      alice: alice,
-      bob: bob
-    } do
-      {:ok, lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{bob.id}")
-      assert html =~ "Clingers"
-
-      {:ok, _} = Social.cling(alice.id, bob.id)
-
-      # the LiveView subscribed to user:<bob.id>:stats in mount and should
-      # re-render with the fresh count once the broadcast lands
-      assert render(lv) =~ ~r/>\s*1\s*</
-    end
-  end
-
-  describe "action row" do
-    test "Start Gathering navigates to the broadcaster setup screen", %{
-      conn: conn,
-      alice: alice
-    } do
-      {:ok, lv, _html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-
-      assert {:error, {:live_redirect, %{to: "/gatherings/new"}}} =
-               lv |> element("button", "Start Gathering") |> render_click()
-    end
-
-    test "Join Gathering navigates to the live-gatherings browse page", %{
-      conn: conn,
-      alice: alice
-    } do
-      {:ok, lv, _html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-
-      assert {:error, {:live_redirect, %{to: "/gatherings"}}} =
-               lv |> element("button", "Join Gathering") |> render_click()
-    end
-
-    test "the action row only renders for the owner, not a visitor", %{
-      conn: conn,
-      alice: alice,
-      bob: bob
-    } do
-      {:ok, _lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{bob.id}")
-      refute html =~ "Start Gathering"
-      refute html =~ "Upload Image"
-    end
-  end
-
-  describe "posting a tiding" do
-    test "the owner can open the composer, post, and see it appear in their own list", %{
-      conn: conn,
-      alice: alice
-    } do
-      {:ok, lv, _html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-
-      lv |> element("button", "Tidings") |> render_click()
-      assert has_element?(lv, "textarea[name='tiding[body]']")
-
-      html =
-        lv
-        |> form("form[phx-submit=post_tiding]", tiding: %{body: "God moved mightily today"})
-        |> render_submit()
-
-      assert html =~ "God moved mightily today"
-      assert html =~ ~r/>\s*1\s*</
-      refute has_element?(lv, "textarea[name='tiding[body]']")
-    end
-  end
-
-  describe "posting an image" do
-    test "the owner can upload images and see the post appear", %{conn: conn, alice: alice} do
-      {:ok, lv, _html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-
-      lv |> element("button", "Upload Image") |> render_click()
-      assert has_element?(lv, "#image-upload-form")
-
-      image =
-        file_input(lv, "#image-upload-form", :images, [
-          %{
-            name: "photo.jpg",
-            content: tiny_jpeg(),
-            type: "image/jpeg"
-          }
-        ])
-
-      render_upload(image, "photo.jpg")
-
-      html =
-        lv
-        |> form("#image-upload-form", %{"title" => "God moved Mightily in Ayingba"})
-        |> render_submit()
-
-      assert html =~ "God moved Mightily in Ayingba"
-      assert html =~ "1 Image"
-    end
-  end
-
-  describe "go-live notifications" do
-    test "the owner sees a live-now banner for a Clinger's Gathering", %{conn: conn, alice: alice} do
-      {:ok, lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-      refute html =~ "is live now"
-
-      send(lv.pid, {:gathering_live_notification, 42, "Jesse", "Sunday service"})
-
-      html = render(lv)
-      assert html =~ "Jesse is live now"
-      assert html =~ "Sunday service"
-    end
-
-    test "a visitor (not the owner) does not subscribe to the owner's notifications", %{
-      conn: conn,
-      alice: alice,
-      bob: bob
-    } do
-      {:ok, lv, _html} = live(log_in_user(conn, alice), ~p"/profile/#{bob.id}")
-
-      # alice is viewing bob's profile as a visitor — only bob's own
-      # session (is_owner) should ever receive bob's notifications.
-      Phoenix.PubSub.broadcast(
-        Khenes.PubSub,
-        "user:#{bob.id}:notifications",
-        {:gathering_live_notification, 42, "Someone", "A Gathering"}
-      )
-
-      refute render(lv) =~ "is live now"
-    end
-  end
-
-  describe "profile picture and cover picture" do
-    test "the owner can upload a new avatar and it appears immediately", %{
-      conn: conn,
-      alice: alice
-    } do
-      {:ok, lv, _html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-      refute Profiles.get_or_create!(alice).avatar_url
-      assert has_element?(lv, "#avatar-form")
-
-      avatar =
-        file_input(lv, "#avatar-form", :avatar, [
-          %{name: "avatar.jpg", content: tiny_jpeg(), type: "image/jpeg"}
-        ])
-
-      render_upload(avatar, "avatar.jpg")
-
-      profile = Profiles.get_or_create!(alice)
-      assert profile.avatar_url
-      assert render(lv) =~ profile.avatar_url
-    end
-
-    test "the owner can upload a new cover picture and it appears immediately", %{
-      conn: conn,
-      alice: alice
-    } do
-      {:ok, lv, _html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-      assert has_element?(lv, "#cover-form")
-
-      cover =
-        file_input(lv, "#cover-form", :cover, [
-          %{name: "cover.jpg", content: tiny_jpeg(), type: "image/jpeg"}
-        ])
-
-      render_upload(cover, "cover.jpg")
-
-      profile = Profiles.get_or_create!(alice)
-      assert profile.cover_url
-      assert render(lv) =~ profile.cover_url
-    end
-
-    test "a visitor sees no avatar or cover upload controls on someone else's profile", %{
-      conn: conn,
-      alice: alice,
-      bob: bob
-    } do
-      {:ok, _lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{bob.id}")
-      refute html =~ "avatar-form"
-      refute html =~ "cover-form"
-    end
-  end
-
-  describe "clingers and clings links" do
-    test "the Clingers stat links to the clingers list", %{conn: conn, alice: alice} do
-      {:ok, _lv, html} = live(conn, ~p"/profile/#{alice.id}")
-      assert html =~ ~p"/profile/#{alice.id}/clingers"
-    end
-
-    test "the Clings stat links to the clings list", %{conn: conn, alice: alice} do
-      {:ok, _lv, html} = live(conn, ~p"/profile/#{alice.id}")
-      assert html =~ ~p"/profile/#{alice.id}/clings"
-    end
-
-    test "clicking the Clingers stat navigates to the clingers list", %{conn: conn, alice: alice} do
-      {:ok, lv, _html} = live(conn, ~p"/profile/#{alice.id}")
-
-      {:ok, _lv2, html} =
-        lv
-        |> element("a", "Clingers")
-        |> render_click()
-        |> follow_redirect(conn)
-
-      assert html =~ "Clingers &amp; Clings" || html =~ "Clingers"
-    end
-  end
-
-  describe "editing the profile" do
-    test "the owner can update display name, tagline, and bio", %{conn: conn, alice: alice} do
-      {:ok, lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-      assert html =~ "Edit Profile"
-
-      html =
-        lv
-        |> form("#edit-profile-form",
-          profile: %{
-            display_name: "Alice of Ayingba",
-            tagline: "Voice of the morning show",
-            bio: "I love gospel radio."
-          }
-        )
-        |> render_submit()
-
-      assert html =~ "Alice of Ayingba"
-      assert html =~ "Voice of the morning show"
-      assert html =~ "I love gospel radio."
-
-      profile = Profiles.get_or_create!(alice)
-      assert profile.display_name == "Alice of Ayingba"
-      assert profile.tagline == "Voice of the morning show"
-      assert profile.bio == "I love gospel radio."
-    end
-
-    test "validation errors surface without saving", %{conn: conn, alice: alice} do
-      {:ok, lv, _html} = live(log_in_user(conn, alice), ~p"/profile/#{alice.id}")
-
-      html =
-        lv
-        |> form("#edit-profile-form", profile: %{display_name: ""})
-        |> render_change()
-
-      assert html =~ "can&#39;t be blank"
-    end
-
-    test "a visitor does not see an Edit Profile button", %{conn: conn, alice: alice, bob: bob} do
-      {:ok, _lv, html} = live(log_in_user(conn, alice), ~p"/profile/#{bob.id}")
-      refute html =~ "Edit Profile"
-    end
+  # The row of numbers, e.g. "0 Posts, 0 Gatherings, 1 Clinger, 0 Clings".
+  defp stats(lv) do
+    lv
+    |> element("#stats")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("span")
+    |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+    |> Enum.chunk_every(2)
+    |> Enum.map_join(", ", &Enum.join(&1, " "))
   end
 
   defp tiny_jpeg do
     {:ok, image} = Image.new(20, 20, color: [200, 30, 30])
     {:ok, binary} = Image.write(image, :memory, suffix: ".jpg")
     binary
+  end
+
+  defp one_of_each(user) do
+    {:ok, tiding} = Posts.create_tiding(user.id, %{"body" => "Some words"})
+
+    {:ok, photos} =
+      Posts.create_image_post(user.id, %{"title" => "Some photos"}, [
+        %{url: "/uploads/a.jpg", byte_size: 1}
+      ])
+
+    {:ok, recording} =
+      Posts.create_audio_post(
+        user.id,
+        %{"title" => "Some sound", "duration_ms" => 180_000},
+        %{url: "/uploads/clip.m4a", byte_size: 1}
+      )
+
+    %{"tidings" => tiding, "photos" => photos, "recordings" => recording}
+  end
+
+  describe "someone's page" do
+    test "has their name, their numbers and a way to cling", %{conn: conn, bob: bob} do
+      lv = open(conn, nil, bob)
+      assert has_element?(lv, "h1", Profiles.get_or_create!(bob).display_name)
+      assert stats(lv) == "0 Posts, 0 Gatherings, 0 Clingers, 0 Clings"
+      assert has_element?(lv, "#cling[aria-pressed=false]")
+      assert has_element?(lv, "#nothing")
+    end
+
+    test "never shows an email address, not even to its owner", c do
+      for viewer <- [nil, c.bob, c.alice] do
+        refute c.conn |> open(viewer, c.alice) |> element("main") |> render() =~ c.alice.email
+      end
+    end
+
+    test "offers nothing of the owner's to others", %{conn: conn, alice: alice, bob: bob} do
+      for viewer <- [nil, alice] do
+        lv = open(conn, viewer, bob)
+
+        for id <- ~w(edit edit-profile composer avatar-form cover-form),
+            do: refute(has_element?(lv, "##{id}"))
+      end
+
+      lv = open(conn, bob, bob)
+
+      for id <- ~w(edit edit-profile composer avatar-form cover-form),
+          do: assert(has_element?(lv, "##{id}"))
+
+      refute has_element?(lv, "#cling")
+    end
+
+    test "an unknown id is a 404", %{conn: conn} do
+      assert_raise Ecto.NoResultsError, fn -> live(conn, ~p"/profile/#{Ecto.UUID.generate()}") end
+    end
+
+    test "says who it is where the link is shared", %{conn: conn, alice: alice} do
+      {:ok, profile} =
+        Profiles.update_profile(Profiles.get_or_create!(alice), %{
+          "display_name" => "Alice",
+          "tagline" => "Voice of the morning show"
+        })
+
+      html = conn |> get(~p"/profile/#{alice.id}") |> html_response(200)
+      page = LazyHTML.from_document(html)
+
+      meta = fn name ->
+        page |> LazyHTML.query("meta[property='#{name}']") |> LazyHTML.attribute("content")
+      end
+
+      assert [title] = meta.("og:title")
+      assert title =~ profile.display_name
+      assert meta.("og:description") == ["Voice of the morning show"]
+    end
+  end
+
+  describe "their posts" do
+    test "are all there, and can be narrowed to one kind", %{conn: conn, alice: alice} do
+      posts = one_of_each(alice)
+      lv = open(conn, nil, alice)
+      for {_, post} <- posts, do: assert(has_element?(lv, "#post-#{post.id}"))
+
+      for {show, post} <- posts do
+        lv |> element("nav.tabs a[href$='?show=#{show}']") |> render_click()
+        assert has_element?(lv, "nav.tabs a[aria-current=page][href$='?show=#{show}']")
+        assert has_element?(lv, "#post-#{post.id}")
+
+        for {other, hidden} <- posts,
+            other != show,
+            do: refute(has_element?(lv, "#post-#{hidden.id}"))
+      end
+    end
+
+    test "a link to one kind opens on it, and an unknown kind shows all", c do
+      posts = one_of_each(c.alice)
+      lv = open(c.conn, nil, c.alice, show: "photos")
+      assert has_element?(lv, "#post-#{posts["photos"].id}")
+      refute has_element?(lv, "#post-#{posts["tidings"].id}")
+
+      lv = open(c.conn, nil, c.alice, show: "nonsense")
+      for {_, post} <- posts, do: assert(has_element?(lv, "#post-#{post.id}"))
+    end
+
+    test "strangers' posts are not among them", %{conn: conn, alice: alice, bob: bob} do
+      {:ok, post} = Posts.create_tiding(bob.id, %{"body" => "By Bob"})
+      refute conn |> open(nil, alice) |> has_element?("#post-#{post.id}")
+    end
+
+    test "one's own are written here and appear at once", %{conn: conn, alice: alice} do
+      lv = open(conn, alice, alice)
+      lv |> element("#compose") |> render_click()
+
+      lv
+      |> form("#tiding-form", tiding: %{body: "God moved mightily today"})
+      |> render_submit()
+
+      assert has_element?(lv, "#posts article", "God moved mightily today")
+      assert stats(lv) =~ "1 Post,"
+
+      [post] = Posts.list_for_user(alice.id)
+      lv |> element("#delete-#{post.id}") |> render_click()
+      lv |> element("#delete-post button", "Delete") |> render_click()
+      refute has_element?(lv, "#post-#{post.id}")
+      assert stats(lv) =~ "0 Posts,"
+    end
+
+    test "from someone else wait behind a button, but are counted", c do
+      lv = open(c.conn, nil, c.alice)
+      {:ok, post} = Posts.create_tiding(c.alice.id, %{"body" => "Just now"})
+      assert stats(lv) =~ "1 Post,"
+      refute has_element?(lv, "#post-#{post.id}")
+      lv |> element("#fresh") |> render_click()
+      assert has_element?(lv, "#post-#{post.id}")
+    end
+  end
+
+  describe "clinging" do
+    test "needs an account", %{conn: conn, bob: bob} do
+      lv = open(conn, nil, bob)
+
+      assert {:error, {:live_redirect, %{to: "/users/log-in"}}} =
+               lv |> element("#cling") |> render_click()
+    end
+
+    test "goes on and off, and the number follows", %{conn: conn, alice: alice, bob: bob} do
+      lv = open(conn, alice, bob)
+
+      lv |> element("#cling") |> render_click()
+      assert has_element?(lv, "#cling[aria-pressed=true]")
+      assert stats(lv) =~ "1 Clinger,"
+      assert Social.clinging?(alice.id, bob.id)
+
+      lv |> element("#cling") |> render_click()
+      assert has_element?(lv, "#cling[aria-pressed=false]")
+      assert stats(lv) =~ "0 Clingers,"
+      refute Social.clinging?(alice.id, bob.id)
+    end
+
+    test "by someone else is counted while the page is open", c do
+      lv = open(c.conn, nil, c.bob)
+      {:ok, _} = Social.cling(c.alice.id, c.bob.id)
+      assert stats(lv) =~ "1 Clinger,"
+    end
+
+    test "the numbers lead to the people", %{conn: conn, alice: alice} do
+      lv = open(conn, nil, alice)
+      assert has_element?(lv, "#stats a[href='/profile/#{alice.id}/clings']")
+
+      {:ok, _lv, html} =
+        lv
+        |> element("#stats a[href='/profile/#{alice.id}/clingers']")
+        |> render_click()
+        |> follow_redirect(conn)
+
+      assert html =~ "Nobody clings to"
+    end
+  end
+
+  test "a room of theirs shows while it is live, and only then", c do
+    {:ok, room} = Gatherings.create_gathering(c.bob.id, %{"title" => "Sunday service"})
+    {:ok, other} = Gatherings.create_gathering(c.alice.id, %{"title" => "Somewhere else"})
+    :ok = Gatherings.mark_live!(other.id)
+
+    lv = open(c.conn, c.alice, c.bob)
+    refute has_element?(lv, "#live-banner")
+
+    :ok = Gatherings.mark_live!(room.id)
+    assert has_element?(lv, "#live-banner[href='/gatherings/#{room.id}']", "Sunday service")
+
+    :ok = Gatherings.mark_ended!(room.id)
+    refute has_element?(lv, "#live-banner")
+  end
+
+  describe "pictures" do
+    for {name, field} <- [avatar: :avatar_url, cover: :cover_url] do
+      test "a new #{name} shows as soon as it is chosen", %{conn: conn, alice: alice} do
+        lv = open(conn, alice, alice)
+
+        lv
+        |> file_input("##{unquote(name)}-form", unquote(name), [
+          %{name: "new.jpg", content: tiny_jpeg(), type: "image/jpeg"}
+        ])
+        |> render_upload("new.jpg")
+
+        url = Map.fetch!(Profiles.get_or_create!(alice), unquote(field))
+        assert is_binary(url)
+        assert has_element?(lv, "main img[src='#{url}']")
+      end
+    end
+
+    test "a file that is no picture is refused with a reason", %{conn: conn, alice: alice} do
+      lv = open(conn, alice, alice)
+
+      lv
+      |> file_input("#avatar-form", :avatar, [
+        %{name: "new.jpg", content: "not a picture", type: "image/jpeg"}
+      ])
+      |> render_upload("new.jpg")
+
+      assert render(lv) =~ "a picture we can use"
+      assert Profiles.get_or_create!(alice).avatar_url == nil
+    end
+  end
+
+  describe "editing" do
+    test "changes the page and closes the form", %{conn: conn, alice: alice} do
+      lv = open(conn, alice, alice)
+
+      lv
+      |> form("#edit-profile-form",
+        profile: %{
+          display_name: "Alice of Ayingba",
+          tagline: "Voice of the morning show",
+          bio: "I love gospel radio."
+        }
+      )
+      |> render_submit()
+
+      assert_push_event(lv, "dialog", %{id: "edit-profile", open: false})
+      assert has_element?(lv, "h1", "Alice of Ayingba")
+      assert has_element?(lv, "header p", "Voice of the morning show")
+      assert has_element?(lv, "header", "I love gospel radio.")
+      assert %{display_name: "Alice of Ayingba"} = Profiles.get_or_create!(alice)
+    end
+
+    test "says what is wrong before it is saved", %{conn: conn, alice: alice} do
+      lv = open(conn, alice, alice)
+      html = lv |> form("#edit-profile-form", profile: %{display_name: ""}) |> render_change()
+      assert html =~ "can&#39;t be blank"
+    end
+
+    @tag :capture_log
+    test "someone else's page is not possible, whatever is sent", c do
+      Process.flag(:trap_exit, true)
+      lv = open(c.conn, c.alice, c.bob)
+
+      catch_exit(render_hook(lv, "save_profile", %{"profile" => %{"display_name" => "Mine"}}))
+      refute Profiles.get_or_create!(c.bob).display_name == "Mine"
+    end
   end
 end

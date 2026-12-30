@@ -337,6 +337,7 @@ defmodule KhenesWeb.GatheringLive.NewTest do
 
     test "what a listener says is there, also after a reload", %{conn: conn} do
       {lv, gathering} = open_studio(conn)
+      start_supervised!({FakePipeline, gathering_id: gathering.id, test_pid: self()})
       go_live(gathering)
 
       {:ok, listener, _html} =
@@ -500,6 +501,7 @@ defmodule KhenesWeb.GatheringLive.NewTest do
 
     test "to a room that is live, with its listeners", %{conn: conn} do
       {_lv, gathering} = open_studio(conn)
+      start_supervised!({FakePipeline, gathering_id: gathering.id, test_pid: self()})
       go_live(gathering)
       {:ok, _listener, _html} = live(build_conn(), ~p"/gatherings/#{gathering.id}")
       assert_receive {:listeners, %{count: 1}}, 1_000
@@ -507,6 +509,20 @@ defmodule KhenesWeb.GatheringLive.NewTest do
       {:ok, lv, _html} = live(conn, ~p"/gatherings/new")
       assert has_element?(lv, "#on-air", "You're live")
       assert has_element?(lv, "#crowd", "1 listening")
+    end
+
+    test "to a room the server went down with: how it went, and its recording", c do
+      {_lv, gathering} = open_studio(c.conn)
+      # Marked live, and nothing running behind it: what a restart leaves.
+      :ok = Gatherings.mark_live!(gathering.id)
+
+      {:ok, lv, _html} = live(c.conn, ~p"/gatherings/new")
+      assert has_element?(lv, "#summary #cut-off")
+      refute has_element?(lv, "#studio")
+      assert Gatherings.get!(gathering.id).status == :ended
+
+      lv |> element("#again") |> render_click()
+      assert has_element?(lv, "#setup")
     end
 
     # (A page that reconnects by itself shows how it went instead. LiveView

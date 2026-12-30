@@ -6,44 +6,54 @@
         Speak, and let your people hear it live.
       </h1>
       <p class="mt-6 max-w-md text-lg leading-relaxed text-ink-2">
-        Broadcast live audio from your phone or desktop browser, share audio tidings, and cling to
-        the voices that inspire you.
+        Open a room from your phone or computer and talk. Whoever clings to you knows at once, and
+        whoever missed it can hear it later.
       </p>
-
       <div class="mt-8 flex flex-wrap gap-3">
-        <%= if @current_scope do %>
-          <.link navigate={~p"/gatherings/new"} class="btn btn-primary btn-lg">
-            <.icon name="hero-microphone" class="size-5" /> Go live
-          </.link>
-          <.link navigate={~p"/feed"} class="btn btn-lg">Open feed</.link>
-        <% else %>
-          <.link navigate={~p"/users/register"} class="btn btn-primary btn-lg">Create account</.link>
-          <.link navigate={~p"/users/log-in"} class="btn btn-lg">Log in</.link>
-        <% end %>
+        <.link navigate={~p"/users/register"} class="btn btn-primary btn-lg">Create account</.link>
+        <.link navigate={~p"/users/log-in"} class="btn btn-lg">Log in</.link>
       </div>
+      <p class="mt-4 meta">
+        No download needed. <.link navigate={~p"/feed"} class="link">See what people share</.link>
+      </p>
     </section>
 
-    <section class="rows self-start">
-      <div class="py-6">
-        <h2 class="heading">Live Gatherings</h2>
-        <p class="mt-2 leading-relaxed text-ink-2">
-          Host an audio room straight from your browser. Built for mobile networks, with nothing to
-          download.
-        </p>
-      </div>
-      <div class="py-6">
-        <h2 class="heading">Tidings and voice notes</h2>
-        <p class="mt-2 leading-relaxed text-ink-2">
-          Publish voice tidings, photo sets and thoughts to your profile, for your community to
-          return to any time.
-        </p>
-      </div>
-      <div class="py-6">
-        <h2 class="heading">Clings and notifications</h2>
-        <p class="mt-2 leading-relaxed text-ink-2">
-          Cling to hosts and friends and hear from us the moment they start broadcasting.
-        </p>
-      </div>
-    </section>
+    <div class="space-y-10 self-start">
+      <section :if={@rooms != []} id="home-rooms" aria-labelledby="home-rooms-title">
+        <h2 id="home-rooms-title" class="heading pb-3">Live now</h2>
+        <div class="rows">
+          <.room_row :for={room <- @rooms} room={room} />
+        </div>
+      </section>
+
+      <section
+        :if={@recordings != []}
+        id="home-recordings"
+        aria-labelledby="home-recordings-title"
+      >
+        <h2 id="home-recordings-title" class="heading pb-3">Listen to one</h2>
+        <div class="rows" data-playlist>
+          <.recording_row :for={post <- @recordings} id={"home-#{post.id}"} post={post} />
+        </div>
+      </section>
+
+      <dl class="rows">
+        <div
+          :for={
+            {what, how} <- [
+              {"Go live",
+               "A room for as many as want to listen. They answer with words and hearts."},
+              {"Tidings",
+               "A thought, a few photos or a voice recording, for people to return to."},
+              {"Clings", "Cling to someone and you hear from us the moment they go live."}
+            ]
+          }
+          class="py-4"
+        >
+          <dt class="font-semibold">{what}</dt>
+          <dd class="mt-1 leading-relaxed text-ink-2">{how}</dd>
+        </div>
+      </dl>
+    </div>
   </div>
 </Layouts.app>

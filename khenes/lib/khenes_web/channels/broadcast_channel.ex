@@ -7,7 +7,7 @@ defmodule KhenesWeb.BroadcastChannel do
   Joining needs the token the studio page signs (`broadcast_token/2`): it names
   one Gathering and its owner. `take` names the recording, and the reply says
   which piece of it to send first: 0 for a new one, more after a lost connection.
-  Refused as `"over"` once the Gathering has ended, `"taken"` while another tab or
+  Refused as `"over"` once the Gathering has ended (or its server went down), `"taken"` while another tab or
   device is broadcasting it, and `"unauthorized"` otherwise.
 
   From the browser:
@@ -24,7 +24,7 @@ defmodule KhenesWeb.BroadcastChannel do
   use KhenesWeb, :channel
 
   alias Khenes.Gatherings
-  alias Khenes.Media.BrowserBroadcastBridge
+  alias Khenes.Media.{BrowserBroadcastBridge, GatheringPipeline}
 
   @doc "Signs a token scoping browser-broadcast access to one gathering, one owner."
   def broadcast_token(gathering, user) do
@@ -48,7 +48,9 @@ defmodule KhenesWeb.BroadcastChannel do
     with true <- to_string(claims.gathering_id) == gathering_id,
          gathering <- Gatherings.get!(gathering_id),
          true <- gathering.user_id == claims.user_id do
-      if gathering.status == :ended, do: {:error, "over"}, else: {:ok, gathering}
+      if gathering.status == :ended or GatheringPipeline.end_if_abandoned(gathering),
+        do: {:error, "over"},
+        else: {:ok, gathering}
     else
       _ -> {:error, "unauthorized"}
     end

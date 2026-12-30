@@ -45,7 +45,11 @@ defmodule KhenesWeb.GatheringLive.New do
 
     cond do
       gathering = Gatherings.get_active_for_user(scope.user.id) ->
-        {:ok, studio(socket, gathering)}
+        # The server may have gone down under it. Then it is over, and they see
+        # how it went.
+        if connected?(socket) and GatheringPipeline.end_if_abandoned(gathering),
+          do: {:ok, look_back(socket, gathering)},
+          else: {:ok, studio(socket, gathering)}
 
       gathering = ended_while_away(socket) ->
         {:ok, look_back(socket, gathering)}
@@ -454,8 +458,7 @@ defmodule KhenesWeb.GatheringLive.New do
       <p class="font-semibold text-ink-2 break-words">{@gathering.title}</p>
       <h1 class="title mt-1">You're off air.</h1>
       <p :if={@cut_off?} id="cut-off" class="mt-3 text-ink-2 leading-relaxed max-w-prose">
-        Your connection was gone for more than a minute, so the room closed. Everything heard until
-        then is kept.
+        The connection to your room was lost, so it closed. Everything heard until then is kept.
       </p>
 
       <div class="mt-8">

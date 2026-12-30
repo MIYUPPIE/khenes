@@ -12,14 +12,15 @@ defmodule Khenes.Posts do
 
   Everything that happens to a post afterwards goes out on `post:<id>`:
   `{:post_engagement, id, counts}` with counts worked out once by whoever
-  caused the change, `{:comment_added, comment}` and `{:post_deleted, id}`.
+  caused the change, `{:comment_added, comment}`, `{:comment_deleted, comment}`
+  and `{:post_deleted, id}`.
   """
 
   import Ecto.Query
 
   alias Khenes.Media.Storage, as: AudioStorage
   alias Khenes.Posts.{Comment, Post, PostMedia, Reaction, Storage, VoiceProcessor}
-  alias Khenes.{Notifications, Repo, Social}
+  alias Khenes.{Listening, Notifications, Repo, Social}
 
   # ── Creating posts ──────────────────────────────────────────────────────
 
@@ -172,11 +173,10 @@ defmodule Khenes.Posts do
 
   # ── Reading ──────────────────────────────────────────────────────────────
 
-  def get_post!(id) do
-    Post
-    |> Repo.get!(id)
-    |> Repo.preload([:media, user: :profile])
-  end
+  def get_post!(id), do: Post |> Repo.get!(id) |> Repo.preload([:media, user: :profile])
+
+  @doc "The same for a post that may just have been deleted."
+  def get_post(id), do: Post |> Repo.get(id) |> Repo.preload([:media, user: :profile])
 
   def count_for_user(user_id) do
     Post |> where(user_id: ^user_id) |> Repo.aggregate(:count)
@@ -215,10 +215,12 @@ defmodule Khenes.Posts do
   @doc """
   One page of a feed, newest first. Pass the last post of the previous page as
   `:after` to carry on from there; posts published meanwhile do not shift it.
+  `:kind` keeps to recordings, photos or tidings.
   """
   def list_feed(source, opts \\ []) do
     Post
     |> from_source(source)
+    |> of_kind(opts[:kind])
     |> older_than(opts[:after])
     |> order_by(desc: :inserted_at, desc: :id)
     |> limit(^Keyword.get(opts, :limit, 50))
@@ -229,10 +231,23 @@ defmodule Khenes.Posts do
   defp from_source(query, :everyone), do: query
   defp from_source(query, {:people, ids}), do: where(query, [p], p.user_id in ^ids)
 
+  defp of_kind(query, nil), do: query
+  defp of_kind(query, kind), do: where(query, kind: ^kind)
+
   defp older_than(query, nil), do: query
 
   defp older_than(query, %{inserted_at: at, id: id}) do
     where(query, [p], p.inserted_at < ^at or (p.inserted_at == ^at and p.id < ^id))
+  end
+
+  @doc "The latest recordings of live Gatherings, for when nobody is live."
+  def recent_replays(limit \\ 5) do
+    Post
+    |> where([p], p.kind == :audio and not is_nil(p.gathering_id))
+    |> order_by(desc: :inserted_at, desc: :id)
+    |> limit(^limit)
+    |> preload([:media, user: :profile])
+    |> Repo.all()
   end
 
   @doc "The replay made from a Gathering, if it has been published."
@@ -305,13 +320,23 @@ defmodule Khenes.Posts do
     end
   end
 
-  @doc "Everything a card needs to know about its reactions and comments, for many posts at once."
+  @doc """
+  Everything a card needs to know about what people did with a post: reactions,
+  comments, and how many listened. For many posts at once.
+  """
   def engagement_for(post_ids, viewer_id) do
     comments = comment_counts_for(post_ids)
+    listeners = Listening.counts_for(post_ids)
 
     post_ids
     |> reaction_summary_for(viewer_id)
-    |> Map.new(fn {id, summary} -> {id, Map.put(summary, :comment_count, comments[id])} end)
+    |> Map.new(fn {id, summary} ->
+      {id,
+       Map.merge(summary, %{
+         comment_count: comments[id],
+         listener_count: Map.get(listeners, id, 0)
+       })}
+    end)
   end
 
   defp broadcast_engagement(post_id) do
@@ -376,12 +401,39 @@ defmodule Khenes.Posts do
     end
   end
 
-  def list_comments(post_id) do
+  @doc """
+  Comments on a post, latest first. Pass the last one of a page as `:after` for
+  the ones before it.
+  """
+  def list_comments(post_id, opts \\ []) do
     Comment
     |> where(post_id: ^post_id)
-    |> order_by(asc: :inserted_at, asc: :id)
+    |> older_than(opts[:after])
+    |> order_by(desc: :inserted_at, desc: :id)
+    |> limit(^Keyword.get(opts, :limit, 50))
     |> preload(user: :profile)
     |> Repo.all()
+  end
+
+  @doc """
+  Takes a comment away. Whoever wrote it can, and so can the author of the post;
+  for anyone else it is `{:error, :not_found}`.
+  """
+  def delete_comment(user_id, comment_id) do
+    Comment
+    |> join(:inner, [c], p in assoc(c, :post))
+    |> where([c, p], c.id == ^comment_id and (c.user_id == ^user_id or p.user_id == ^user_id))
+    |> Repo.one()
+    |> case do
+      nil ->
+        {:error, :not_found}
+
+      comment ->
+        Repo.delete(comment, allow_stale: true)
+        broadcast(comment.post_id, {:comment_deleted, comment})
+        broadcast_engagement(comment.post_id)
+        {:ok, comment}
+    end
   end
 
   def comment_count(post_id) do

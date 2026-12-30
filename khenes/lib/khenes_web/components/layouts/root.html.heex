@@ -24,6 +24,19 @@
     </script>
     <.live_title default="Khenes" suffix=" · The gathering place" phx-no-format>{assigns[:page_title]}</.live_title>
 
+    <%!-- What a link to this page shows where it is shared. --%>
+    <meta property="og:site_name" content="Khenes" />
+    <meta property="og:title" content={assigns[:page_title] || "Khenes"} />
+    <meta
+      property="og:description"
+      content={assigns[:page_description] || "Speak, and let your people hear it live."}
+    />
+    <meta
+      property="og:image"
+      content={URI.merge(url(~p"/"), assigns[:page_image] || ~p"/images/icons/icon-512.png")}
+    />
+    <meta name="twitter:card" content="summary" />
+
     <link
       rel="preload"
       href={~p"/fonts/inter-latin-wght-normal.woff2"}

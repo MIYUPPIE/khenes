@@ -51,7 +51,7 @@ defmodule KhenesWeb.PlayerComponents do
   attr :id, :string, required: true
   attr :tag, :string, default: "div"
   attr :class, :any, default: nil
-  attr :rest, :global, include: ~w(data-autoplay data-enter)
+  attr :rest, :global, include: ~w(data-autoplay data-enter data-from)
   slot :inner_block, required: true
 
   def playable(assigns) do

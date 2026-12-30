@@ -3,7 +3,7 @@ defmodule Khenes.PostsTest do
 
   import Khenes.AccountsFixtures
 
-  alias Khenes.{Notifications, Posts, Social}
+  alias Khenes.{Notifications, Posts, Repo, Social}
 
   describe "create_tiding/2" do
     test "creates a tiding post and fans out to clingers" do
@@ -312,6 +312,38 @@ defmodule Khenes.PostsTest do
       assert_receive {:post_engagement, _, %{comment_count: 1}}
     end
 
+    test "come latest first, in the order they were written, a page at a time" do
+      [author, reader] = [user_fixture(), user_fixture()]
+      {:ok, post} = Posts.create_tiding(author.id, %{"body" => "Talk to me"})
+
+      for n <- 1..6,
+          do:
+            {:ok, _} = Posts.add_comment(Enum.at([author, reader], rem(n, 2)).id, post.id, "#{n}")
+
+      page = Posts.list_comments(post.id, limit: 4)
+      assert Enum.map(page, & &1.body) == ~w(6 5 4 3)
+
+      assert Enum.map(Posts.list_comments(post.id, limit: 4, after: List.last(page)), & &1.body) ==
+               ~w(2 1)
+    end
+
+    test "can be taken away by who wrote them and by the author of the post" do
+      [author, writer, other] = [user_fixture(), user_fixture(), user_fixture()]
+      {:ok, post} = Posts.create_tiding(author.id, %{"body" => "Talk to me"})
+      {:ok, first} = Posts.add_comment(writer.id, post.id, "First")
+      {:ok, second} = Posts.add_comment(writer.id, post.id, "Second")
+      Phoenix.PubSub.subscribe(Khenes.PubSub, "post:#{post.id}")
+
+      assert {:error, :not_found} = Posts.delete_comment(other.id, first.id)
+      assert {:ok, _} = Posts.delete_comment(writer.id, first.id)
+      assert_receive {:comment_deleted, %{body: "First"}}
+      assert_receive {:post_engagement, _, %{comment_count: 1}}
+
+      assert {:ok, _} = Posts.delete_comment(author.id, second.id)
+      assert {:error, :not_found} = Posts.delete_comment(author.id, second.id)
+      assert Posts.list_comments(post.id) == []
+    end
+
     test "comment_count/1 counts comments on a single post" do
       author = user_fixture()
       commenter = user_fixture()
@@ -371,6 +403,7 @@ defmodule Khenes.PostsTest do
           post.id
         end
 
+      Repo.update_all(Posts.Post, set: [inserted_at: DateTime.utc_now()])
       source = Posts.feed_source(user.id)
       assert source == {:people, [user.id]}
 
@@ -393,6 +426,37 @@ defmodule Khenes.PostsTest do
     end
   end
 
+  describe "narrower lists" do
+    test "list_feed can keep to one kind" do
+      user = user_fixture()
+      {:ok, _} = Posts.create_tiding(user.id, %{"body" => "Words"})
+      {:ok, sound} = Posts.create_audio_post(user.id, %{"title" => "Sound"}, %{url: "/a"})
+
+      assert [%{id: id}] = Posts.list_feed({:people, [user.id]}, kind: :audio)
+      assert id == sound.id
+      assert length(Posts.list_feed({:people, [user.id]}, kind: nil)) == 2
+    end
+
+    test "recent_replays are recordings of rooms, not every recording" do
+      user = user_fixture()
+      {:ok, room} = Khenes.Gatherings.create_gathering(user.id, %{"title" => "Vigil"})
+      {:ok, _} = Posts.create_audio_post(user.id, %{"title" => "At home"}, %{url: "/a"})
+
+      {:ok, replay} =
+        Posts.create_audio_post(user.id, %{"title" => "Vigil"}, %{url: "/b"})
+
+      Repo.update_all(from(p in Posts.Post, where: p.id == ^replay.id),
+        set: [gathering_id: room.id]
+      )
+
+      assert [%{title: "Vigil", user: %{profile: %{display_name: _}}}] = Posts.recent_replays()
+    end
+
+    test "get_post is nil for a post that is gone" do
+      assert Posts.get_post(Ecto.UUID.generate()) == nil
+    end
+  end
+
   describe "engagement_for/2" do
     test "adds the comment count to the reactions" do
       [author, reader] = [user_fixture(), user_fixture()]
@@ -405,8 +469,21 @@ defmodule Khenes.PostsTest do
                torch_count: 1,
                hearted?: false,
                torched?: true,
-               comment_count: 1
+               comment_count: 1,
+               listener_count: 0
              }
+    end
+
+    test "counts who listened to a recording" do
+      {:ok, post} =
+        Posts.create_audio_post(
+          user_fixture().id,
+          %{"title" => "River", "duration_ms" => 60_000},
+          %{url: "/a"}
+        )
+
+      for _ <- 1..2, do: Khenes.Listening.save_progress(user_fixture().id, post.id, 9_000, 9_000)
+      assert Posts.engagement_for([post.id], nil)[post.id].listener_count == 2
     end
   end
 

@@ -75,6 +75,13 @@ defmodule KhenesWeb.Telemetry do
           "The time the connection spent waiting before being checked out for the query"
       ),
 
+      # How much people listen: the number this app exists for. Per day and per
+      # person it is in the database, see Khenes.Engagement.
+      sum("khenes.listening.heard.milliseconds",
+        tags: [:kind],
+        description: "Time spent listening, to rooms and to recordings"
+      ),
+
       # VM Metrics
       summary("vm.memory.total", unit: {:byte, :kilobyte}),
       summary("vm.total_run_queue_lengths.total"),

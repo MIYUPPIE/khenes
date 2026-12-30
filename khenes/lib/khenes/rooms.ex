@@ -80,9 +80,12 @@ defmodule Khenes.Rooms do
   Closes the books on a room and returns how it went. People may stay and talk;
   the process stops on its own once they have gone.
   """
-  def close(gathering_id) do
-    room = ask(gathering_id, :close)
+  def close(gathering_id), do: gathering_id |> ask(:close) |> added_up()
 
+  @doc "How it is going so far, in the same words as `close/1`."
+  def tally(gathering_id), do: gathering_id |> peek() |> added_up()
+
+  defp added_up(room) do
     %{
       listeners: room.listeners,
       peak_listeners: room.peak,

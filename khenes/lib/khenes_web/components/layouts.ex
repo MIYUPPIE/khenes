@@ -309,7 +309,7 @@ defmodule KhenesWeb.Layouts do
     <div
       id={@id}
       aria-live="polite"
-      class="fixed z-50 inset-x-4 top-[calc(var(--masthead)+0.75rem)] md:left-auto md:right-6 md:w-96 space-y-2 pointer-events-none"
+      class="fixed z-50 inset-x-4 top-[calc(var(--masthead)+var(--strip)+0.75rem)] md:left-auto md:right-6 md:w-96 space-y-2 pointer-events-none"
     >
       <.flash kind={:info} flash={@flash} />
       <.flash kind={:error} flash={@flash} />

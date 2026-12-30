@@ -192,6 +192,62 @@ defmodule KhenesWeb.KhenesComponents do
     """
   end
 
+  @doc "Someone on one line, with a way to cling to them unless it is you."
+  attr :id, :string, required: true
+  attr :user, :map, required: true
+  attr :note, :any, default: nil, doc: "said under their name instead of their tagline"
+  attr :clinging?, :boolean, required: true
+  attr :you?, :boolean, default: false
+
+  def person_row(assigns) do
+    assigns = assign(assigns, :line, assigns.note || assigns.user.profile.tagline)
+
+    ~H"""
+    <div id={@id} class="row">
+      <.link navigate={~p"/profile/#{@user.id}"} class="flex items-center gap-3 flex-1 min-w-0 group">
+        <.avatar
+          avatar_url={@user.profile.avatar_url}
+          display_name={@user.profile.display_name}
+          size="size-10"
+        />
+        <span class="min-w-0">
+          <span class="row-title block truncate group-hover:text-red">
+            {@user.profile.display_name}
+          </span>
+          <span :if={@line not in [nil, ""]} class="meta block truncate">{@line}</span>
+        </span>
+      </.link>
+      <span :if={@you?} class="meta">You</span>
+      <.cling_button :if={!@you?} id={"#{@id}-cling"} user_id={@user.id} clinging?={@clinging?} />
+    </div>
+    """
+  end
+
+  @doc """
+  People someone might want to cling to: `people` as `Khenes.Social.suggest_for/2`
+  gives them, `clung` the ids they have clung to since.
+  """
+  attr :id, :string, required: true
+  attr :people, :list, required: true
+  attr :clung, :any, required: true, doc: "a MapSet of ids"
+
+  def suggestions(assigns) do
+    ~H"""
+    <section :if={@people != []} id={@id} aria-labelledby={"#{@id}-title"}>
+      <h2 id={"#{@id}-title"} class="heading pb-3">People to cling to</h2>
+      <div class="rows">
+        <.person_row
+          :for={%{user: user, mutuals: mutuals} <- @people}
+          id={"#{@id}-#{user.id}"}
+          user={user}
+          note={mutuals > 0 && "#{mutuals} of your people #{plural(mutuals, "clings", "cling")} here"}
+          clinging?={user.id in @clung}
+        />
+      </div>
+    </section>
+    """
+  end
+
   # ── Times and numbers ─────────────────────────────────────────────────
 
   @doc ~S|The word for `n` of something: `plural(2, "listener")` is "listeners".|
@@ -213,6 +269,17 @@ defmodule KhenesWeb.KhenesComponents do
   def format_duration(_), do: "0:00"
 
   defp two(n), do: n |> Integer.to_string() |> String.pad_leading(2, "0")
+
+  @doc "How long ago something happened. Hold the pointer over it for the date."
+  attr :at, :any, required: true
+
+  def time(assigns) do
+    ~H"""
+    <time datetime={DateTime.to_iso8601(@at)} title={Calendar.strftime(@at, "%-d %B %Y, %H:%M UTC")}>{time_ago(
+      @at
+    )}</time>
+    """
+  end
 
   @doc "How long ago something happened, as short as it can be said."
   def time_ago(datetime) do

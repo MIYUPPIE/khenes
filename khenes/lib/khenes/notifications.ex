@@ -92,6 +92,9 @@ defmodule Khenes.Notifications do
         id: latest.id,
         type: latest.type,
         reaction_kind: latest.reaction_kind,
+        actor_id: latest.actor_id,
+        post_id: latest.post_id,
+        gathering_id: latest.gathering_id,
         post: latest.post,
         gathering: latest.gathering,
         actors: same |> Enum.map(& &1.actor) |> Enum.reject(&is_nil/1) |> Enum.uniq_by(& &1.id),
@@ -113,7 +116,7 @@ defmodule Khenes.Notifications do
 
     Notification
     |> where(recipient_id: ^user_id)
-    |> order_by(desc: :inserted_at)
+    |> order_by(desc: :inserted_at, desc: :id)
     |> limit(^limit)
     |> preload([:post, :gathering, actor: :profile])
     |> Repo.all()

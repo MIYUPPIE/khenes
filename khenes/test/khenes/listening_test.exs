@@ -77,6 +77,17 @@ defmodule Khenes.ListeningTest do
     assert post.user.profile.display_name
   end
 
+  test "what is forgotten leaves the list and starts over, but was still heard" do
+    user = user_fixture()
+    post = recording()
+    :ok = Listening.save_progress(user.id, post.id, 30_000, 30_000)
+
+    :ok = Listening.forget(user.id, post.id)
+    assert Listening.in_progress(user.id) == []
+    assert Listening.position(user.id, post.id) == 0
+    assert Listening.counts_for([post.id]) == %{post.id => 1}
+  end
+
   test "counts_for counts people, not visits" do
     [a, b] = [user_fixture(), user_fixture()]
     post = recording()

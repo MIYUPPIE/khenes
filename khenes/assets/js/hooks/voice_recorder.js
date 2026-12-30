@@ -39,6 +39,14 @@ export const VoiceRecorder = {
     this.go("idle")
   },
 
+  // The server forgot everything when the connection dropped. A recording that
+  // is going on, or waiting to be published, is still here.
+  reconnected() {
+    const step = Object.keys(this.parts).find(name => !this.parts[name].hidden)
+    this.pushEventTo(this.el, "recorder", {step})
+    if (step === "review") this.hand()
+  },
+
   destroyed() {
     this.release()
     this.sound.pause()
@@ -100,12 +108,20 @@ export const VoiceRecorder = {
     if (this.length < 1) return this.discard("That was too short. Hold on for at least a second.")
     const blob = new Blob(this.pieces, {type: mimeType.split(";")[0]})
     const extension = mimeType.includes("mp4") ? "m4a" : "webm"
+    this.file = {blob, name: `voice.${extension}`}
     this.url = URL.createObjectURL(blob)
     this.sound.src = this.url
     this.go("review")
     this.time.textContent = clock(this.length)
     this.draw(0)
-    this.uploadTo(this.el.dataset.target, "voice", [new File([blob], `voice.${extension}`, {type: blob.type})])
+    this.hand()
+  },
+
+  hand() {
+    // A new File each time: LiveView marks the ones it has begun to send, and
+    // would not send the same one again.
+    const {blob, name} = this.file
+    this.uploadTo(this.el.dataset.target, "voice", [new File([blob], name, {type: blob.type})])
   },
 
   discard(why = "") {

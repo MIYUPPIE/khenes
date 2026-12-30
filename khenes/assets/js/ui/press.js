@@ -1,7 +1,7 @@
 // Answers to a press that should not wait for the server: hearts and torches,
 // clings, menus, sharing, and double-tapping a photo. The server has the last
 // word; its next update replaces whatever was guessed here.
-import {pop, roll} from "./motion.mjs"
+import {calm, pop, roll} from "./motion.mjs"
 import {toast} from "./toasts.js"
 
 const signedIn = () => document.body.dataset.signedIn === "true"
@@ -92,6 +92,12 @@ document.addEventListener("click", async e => {
   } catch {
     toast({text: url, icon: "hero-link", stay: 15000})
   }
+})
+
+// ── Back to the top ──────────────────────────────────────────────────
+
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-to-top]")) scrollTo({top: 0, behavior: calm() ? "auto" : "smooth"})
 })
 
 // ── Sliders ──────────────────────────────────────────────────────────

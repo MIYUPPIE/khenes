@@ -93,11 +93,14 @@
    behind it. The dock and the "on air" strip are there only when needed. */
 :root {
   --masthead: 3.5rem;
+  --strip: 0rem;
   --tabbar: 0rem;
   --dock: 0rem;
   --air: 0rem;
   --floor: calc(var(--tabbar) + var(--dock) + var(--air));
 }
+/* The studio's bar, with the button that ends the room in it. */
+:root:has(#on-air) { --strip: 3.5rem; }
 @media (max-width: 47.99rem) {
   :root { --tabbar: calc(3.5rem + env(safe-area-inset-bottom)); }
 }
@@ -518,7 +521,7 @@
   }
   .react [data-icon] { display: inline-flex; }
   .react:hover { background: var(--sunken); color: var(--ink); }
-  .react[aria-pressed="true"] { background: var(--red-wash); color: var(--red); }
+  .react[aria-pressed="true"] { color: var(--red); }
 
   .nav-link {
     display: inline-flex;
@@ -591,6 +594,9 @@
   [data-state="idle"] .state-idle, [data-state="loading"] .state-loading,
   [data-state="playing"] .state-playing, [data-state="paused"] .state-paused,
   [data-state="ended"] .state-idle, [data-state="failed"] .state-failed { display: inline; }
+
+  /* controls that act on what is playing, on the page of one recording */
+  [data-state="idle"] .while-current { visibility: hidden; }
 
   [data-scrub] { cursor: pointer; touch-action: pan-y; }
   .wave { position: relative; width: 100%; }

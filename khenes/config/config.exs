@@ -58,7 +58,13 @@ config :ex_aws,
 # Background jobs: waveform/replay archiving and clip building (Phases 4/5).
 config :khenes, Oban,
   repo: Khenes.Repo,
-  queues: [media: 5, default: 10]
+  queues: [media: 5, default: 10],
+  plugins: [
+    {Oban.Plugins.Cron, crontab: [{"* * * * *", Khenes.Workers.EndAbandonedRooms}]},
+    # A recording that was being made when the server went down is made again.
+    {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(60)},
+    {Oban.Plugins.Pruner, max_age: 7 * 24 * 60 * 60}
+  ]
 
 # Configure esbuild (the version is required)
 config :esbuild,

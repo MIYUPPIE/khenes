@@ -8,7 +8,9 @@ defmodule Khenes.Media.SegmentStorage do
     1. write it to disk (nginx/Phoenix serves it, CDN caches it),
     2. if it's a media segment, insert a `gathering_segments` row with a
        monotonically increasing sequence number,
-    3. broadcast the new head sequence on PubSub.
+    3. broadcast the new head sequence on PubSub,
+    4. write down how many people have listened and reacted so far, so that
+       a server that goes down takes no more than a few seconds of it along.
 
   A listener pressing "Record" just snapshots the current head sequence.
   No per-listener media work happens during the stream at all.
@@ -17,9 +19,9 @@ defmodule Khenes.Media.SegmentStorage do
   @behaviour Membrane.HTTPAdaptiveStream.Storage
 
   @enforce_keys [:gathering_id, :directory]
-  defstruct @enforce_keys ++ [seq: 0]
+  defstruct @enforce_keys ++ [seq: 0, tally: nil]
 
-  alias Khenes.Media
+  alias Khenes.{Gatherings, Media, Rooms}
 
   @impl true
   def init(%__MODULE__{} = config), do: config
@@ -48,7 +50,7 @@ defmodule Khenes.Media.SegmentStorage do
         {:segment, seq}
       )
 
-      {:ok, %{state | seq: seq + 1}}
+      {:ok, keep_tally(%{state | seq: seq + 1})}
     end
   end
 
@@ -60,6 +62,12 @@ defmodule Khenes.Media.SegmentStorage do
   # Manifests (.m3u8) are text-mode and rewritten constantly.
   def store(_parent_id, name, contents, _metadata, %{mode: :text}, state) do
     with :ok <- File.write(Path.join(state.directory, name), contents), do: {:ok, state}
+  end
+
+  defp keep_tally(%{gathering_id: id, tally: before} = state) do
+    tally = Rooms.tally(id)
+    if tally != before, do: Gatherings.keep_tally(id, tally)
+    %{state | tally: tally}
   end
 
   @impl true

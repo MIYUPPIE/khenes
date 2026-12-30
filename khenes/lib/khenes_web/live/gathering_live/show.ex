@@ -77,12 +77,7 @@ defmodule KhenesWeb.GatheringLive.Show do
   def handle_event("cling", _params, socket) do
     signed_in(socket, fn user ->
       host_id = socket.assigns.gathering.user_id
-
-      if socket.assigns.clinging?,
-        do: Social.uncling(user.id, host_id),
-        else: Social.cling(user.id, host_id)
-
-      assign(socket, :clinging?, Social.clinging?(user.id, host_id))
+      assign(socket, :clinging?, Social.toggle_cling(user.id, host_id))
     end)
   end
 

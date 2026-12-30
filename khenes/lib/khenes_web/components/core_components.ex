@@ -65,7 +65,7 @@ defmodule KhenesWeb.CoreComponents do
       phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
       role="alert"
       class={[
-        "flex items-start gap-3 rounded-lg border p-4 text-sm cursor-pointer bg-surface pointer-events-auto",
+        "flex items-start gap-3 rounded-lg border px-4 py-3 text-sm cursor-pointer bg-surface pointer-events-auto",
         @kind == :info && "border-rule-strong",
         @kind == :error && "border-red"
       ]}
@@ -73,10 +73,10 @@ defmodule KhenesWeb.CoreComponents do
     >
       <.icon :if={@kind == :info} name="hero-check-circle" class="size-5 shrink-0 text-ok" />
       <.icon :if={@kind == :error} name="hero-exclamation-circle" class="size-5 shrink-0 text-red" />
-      <div class="flex-1 min-w-0">
-        <p :if={@title} class="font-semibold">{@title}</p>
-        <p class="break-words">{msg}</p>
-      </div>
+      <p class="flex-1 min-w-0 break-words">
+        <span :if={@title} class="font-semibold">{@title}.</span>
+        {msg}
+      </p>
       <button type="button" class="cursor-pointer text-ink-3" aria-label={gettext("close")}>
         <.icon name="hero-x-mark" class="size-4" />
       </button>
@@ -359,109 +359,13 @@ defmodule KhenesWeb.CoreComponents do
     """
   end
 
-  @doc """
-  Renders a modal as a dismissible overlay (backdrop click, Escape, or the
-  close button all trigger `@on_cancel`).
-
-  ## Examples
-
-      <.modal id="confirm-modal">
-        This is a modal.
-      </.modal>
-
-  JS commands may be passed to the `:on_cancel` to configure
-  the closing/cancel event, for example:
-
-      <.modal id="confirm" on_cancel={JS.navigate(~p"/posts")}>
-        This is another modal.
-      </.modal>
-
-  """
-  attr :id, :string, required: true
-  attr :show, :boolean, default: false
-  attr :on_cancel, JS, default: %JS{}
-  slot :inner_block, required: true
-
-  def modal(assigns) do
-    ~H"""
-    <div
-      id={@id}
-      phx-mounted={@show && show_modal(@id)}
-      phx-remove={hide_modal(@id)}
-      data-cancel={JS.exec(@on_cancel, "phx-remove")}
-      class="relative z-50 hidden"
-    >
-      <div
-        id={"#{@id}-bg"}
-        class="bg-black/60 fixed inset-0 transition-opacity"
-        aria-hidden="true"
-      />
-      <div
-        class="fixed inset-0 overflow-y-auto"
-        aria-labelledby={"#{@id}-title"}
-        role="dialog"
-        aria-modal="true"
-        tabindex="0"
-      >
-        <div class="flex min-h-full items-end sm:items-center justify-center">
-          <div class="w-full max-w-lg p-0 sm:p-6">
-            <.focus_wrap
-              id={"#{@id}-container"}
-              phx-window-keydown={JS.exec("data-cancel", to: "##{@id}")}
-              phx-key="escape"
-              phx-click-away={JS.exec("data-cancel", to: "##{@id}")}
-              class="relative hidden rounded-t-xl sm:rounded-xl bg-surface p-5 sm:p-6 border border-rule transition"
-            >
-              <div class="absolute top-4 right-4">
-                <button
-                  phx-click={JS.exec("data-cancel", to: "##{@id}")}
-                  type="button"
-                  class="-m-2.5 flex-none p-2.5 cursor-pointer text-ink-3 hover:text-ink"
-                  aria-label="close"
-                >
-                  <.icon name="hero-x-mark" class="size-5" />
-                </button>
-              </div>
-              <div id={"#{@id}-content"}>
-                {render_slot(@inner_block)}
-              </div>
-            </.focus_wrap>
-          </div>
-        </div>
-      </div>
-    </div>
-    """
-  end
-
-  def show_modal(js \\ %JS{}, id) when is_binary(id) do
-    js
-    |> JS.show(to: "##{id}")
-    |> JS.show(
-      to: "##{id}-bg",
-      transition: {"transition-all transform ease-out duration-300", "opacity-0", "opacity-100"}
-    )
-    |> show("##{id}-container")
-    |> JS.add_class("overflow-hidden", to: "body")
-    |> JS.focus_first(to: "##{id}-content")
-  end
-
-  def hide_modal(js \\ %JS{}, id) do
-    js
-    |> JS.hide(
-      to: "##{id}-bg",
-      transition: {"transition-all transform ease-in duration-200", "opacity-100", "opacity-0"}
-    )
-    |> hide("##{id}-container")
-    |> JS.hide(to: "##{id}", transition: {"block", "block", "hidden"})
-    |> JS.remove_class("overflow-hidden", to: "body")
-    |> JS.pop_focus()
-  end
-
   ## JS Commands
 
   def show(js \\ %JS{}, selector) do
     JS.show(js,
       to: selector,
+      # What a flash is. Without this it would become a block and fall apart.
+      display: "flex",
       time: 150,
       transition:
         {"transition-all ease-out duration-150", "opacity-0 -translate-y-2",

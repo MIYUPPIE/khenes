@@ -1,18 +1,21 @@
 defmodule KhenesWeb.PageController do
   use KhenesWeb, :controller
 
+  alias Khenes.Posts
+  alias KhenesWeb.OnAir
+
   @doc """
-  Root path: signed-in users land on their feed, same as Instagram's home
-  tab — not their own profile. Everyone else gets an actual public landing
-  page (see PageHTML.home/1) instead of being bounced straight to a bare
-  login form — a first-time visitor should see what Khenes even is before
-  being asked to sign up.
+  The front door. Members go straight to their feed. Everyone else sees what
+  Khenes is, and can hear it, before being asked for anything.
   """
   def home(conn, _params) do
     if conn.assigns[:current_scope] do
       redirect(conn, to: ~p"/feed")
     else
-      render(conn, :home)
+      render(conn, :home,
+        rooms: Enum.take(OnAir.rooms(), 3),
+        recordings: Posts.list_feed(:everyone, kind: :audio, limit: 3)
+      )
     end
   end
 end

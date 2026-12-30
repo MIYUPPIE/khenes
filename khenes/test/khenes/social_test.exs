@@ -154,6 +154,14 @@ defmodule Khenes.SocialTest do
     end
   end
 
+  test "toggle_cling/2 answers with how things are now" do
+    [a, b] = [user_fixture(), user_fixture()]
+    assert Social.toggle_cling(a.id, b.id)
+    assert Social.clinging?(a.id, b.id)
+    refute Social.toggle_cling(a.id, b.id)
+    refute Social.toggle_cling(a.id, a.id)
+  end
+
   describe "suggest_for/2" do
     test "puts friends of friends before strangers, and never people you already know" do
       [me, friend, theirs, active, quiet] = for _ <- 1..5, do: user_fixture()

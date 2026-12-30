@@ -142,6 +142,8 @@ defmodule Khenes.NotificationsTest do
       assert Enum.sort(Enum.map(hearts.actors, & &1.id)) == Enum.sort([a.id, b.id])
       assert hearts.post.body == "Hello"
       assert hearts.unread?
+      assert hearts.post_id == post.id
+      assert Enum.find(groups, &(&1.type == :cling)).actor_id in [a.id, b.id]
       assert Enum.count(groups, &(&1.type == :cling)) == 2
       assert length(groups) == 4
     end

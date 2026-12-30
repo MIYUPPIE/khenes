@@ -1,440 +1,294 @@
 defmodule KhenesWeb.ProfileLive do
   @moduledoc """
-  The profile hub: cover, avatar, name, tagline, stats, the owner's actions
-  and the post list.
+  Someone's page: who they are, whether they are live, and everything they have
+  posted. On your own you can also change how you look and post something.
   """
 
   use KhenesWeb, :live_view
 
   alias Khenes.{Accounts, Gatherings, Posts, Profiles, Social}
   alias Khenes.Posts.{ImageProcessor, Storage}
+  alias KhenesWeb.OnAir
+  alias KhenesWeb.PostLive.{Composer, List}
+
+  @kinds %{"recordings" => :audio, "photos" => :image_set, "tidings" => :tiding}
 
   @impl true
-  def mount(%{"id" => id}, _session, socket) do
+  def mount(%{"id" => id} = params, _session, socket) do
     owner = Accounts.get_user!(id)
     profile = Profiles.get_or_create!(owner)
-    viewer = socket.assigns.current_scope && socket.assigns.current_scope.user
-    is_owner = !!(viewer && viewer.id == owner.id)
+    scope = socket.assigns.current_scope
+    user = scope && scope.user
+    mine? = user != nil and user.id == owner.id
 
-    if connected?(socket) do
-      Phoenix.PubSub.subscribe(Khenes.PubSub, "user:#{owner.id}:stats")
-
-      if is_owner do
-        Phoenix.PubSub.subscribe(Khenes.PubSub, "user:#{owner.id}:notifications")
-      end
-    end
+    if connected?(socket),
+      do: Phoenix.PubSub.subscribe(Khenes.PubSub, "user:#{owner.id}:stats")
 
     {:ok,
      socket
-     |> assign(:owner, owner)
-     |> assign(:profile, profile)
-     |> assign(:is_owner, is_owner)
-     |> assign(:composer, nil)
-     |> assign(:live_now, [])
-     |> assign(:profile_form, to_form(Profiles.change_profile(profile)))
-     |> assign_stats(owner.id, viewer)
-     |> assign_posts()
-     |> allow_upload(:images,
-       accept: ~w(.jpg .jpeg .png),
-       max_entries: 5,
-       max_file_size: 25_000_000
+     |> assign(
+       page_title: profile.display_name,
+       page_description: profile.tagline || "#{profile.display_name} on Khenes",
+       page_image: profile.avatar_url,
+       owner: owner,
+       profile: profile,
+       user: user,
+       mine?: mine?,
+       show: params["show"],
+       composing: mine? && Composer.reopen(socket),
+       profile_form: to_form(Profiles.change_profile(profile))
      )
-     |> allow_upload(:avatar,
-       accept: ~w(.jpg .jpeg .png),
-       max_entries: 1,
-       max_file_size: 10_000_000,
-       auto_upload: true,
-       progress: &handle_progress/3
+     |> assign_stats()
+     # First in line: the two below keep these messages to themselves.
+     |> attach_hook(:numbers, :handle_info, &numbers/2)
+     |> OnAir.follow()
+     |> List.start({:people, [owner.id]},
+       viewer: user,
+       topic: owner.id,
+       kind: @kinds[params["show"]]
      )
-     |> allow_upload(:cover,
-       accept: ~w(.jpg .jpeg .png),
-       max_entries: 1,
-       max_file_size: 15_000_000,
-       auto_upload: true,
-       progress: &handle_progress/3
-     )}
+     |> allow_picture(:avatar, 10_000_000)
+     |> allow_picture(:cover, 15_000_000)}
   end
 
-  defp assign_stats(socket, owner_id, viewer) do
-    socket
-    |> assign(:clinger_count, Social.clinger_count(owner_id))
-    |> assign(:cling_count, Social.cling_count(owner_id))
-    |> assign(:post_count, Posts.count_for_user(owner_id))
-    |> assign(:gathering_count, Gatherings.count_for_user(owner_id))
-    |> assign(
-      :clinging?,
-      !!(viewer && viewer.id != owner_id && Social.clinging?(viewer.id, owner_id))
+  defp allow_picture(socket, name, most) do
+    allow_upload(socket, name,
+      accept: ~w(.jpg .jpeg .png .webp),
+      max_entries: 1,
+      max_file_size: most,
+      auto_upload: true,
+      progress: &picture/3
     )
   end
 
-  defp assign_posts(socket) do
-    assign(socket, :posts, Posts.list_for_user(socket.assigns.owner.id))
+  defp assign_stats(%{assigns: %{owner: owner, user: user}} = socket) do
+    assign(socket,
+      clinger_count: Social.clinger_count(owner.id),
+      cling_count: Social.cling_count(owner.id),
+      post_count: Posts.count_for_user(owner.id),
+      gathering_count: Gatherings.count_for_user(owner.id),
+      clinging?: user != nil and Social.clinging?(user.id, owner.id)
+    )
   end
 
   @impl true
-  def handle_event("cling", _params, socket) do
-    case current_viewer(socket) do
-      nil ->
-        {:noreply, push_navigate(socket, to: ~p"/users/log-in")}
+  def handle_params(params, _url, socket) do
+    show = params["show"]
 
-      viewer ->
-        {:ok, _} = Social.cling(viewer.id, socket.assigns.owner.id)
-        {:noreply, assign_stats(socket, socket.assigns.owner.id, viewer)}
+    if show == socket.assigns.show,
+      do: {:noreply, socket},
+      else: {:noreply, socket |> assign(:show, show) |> List.restart(%{kind: @kinds[show]})}
+  end
+
+  # ── Events ────────────────────────────────────────────────────────────
+
+  @impl true
+  def handle_event("cling", _params, %{assigns: %{user: nil}} = socket),
+    do: {:noreply, push_navigate(socket, to: ~p"/users/log-in")}
+
+  def handle_event("cling", _params, %{assigns: %{user: user, owner: owner}} = socket) do
+    Social.toggle_cling(user.id, owner.id)
+    {:noreply, assign_stats(socket)}
+  end
+
+  def handle_event(
+        "validate_profile",
+        %{"profile" => params},
+        %{assigns: %{mine?: true}} = socket
+      ) do
+    form = socket.assigns.profile |> Profiles.change_profile(params) |> to_form(action: :validate)
+    {:noreply, assign(socket, :profile_form, form)}
+  end
+
+  def handle_event("save_profile", %{"profile" => params}, %{assigns: %{mine?: true}} = socket) do
+    case Profiles.update_profile(socket.assigns.profile, params) do
+      {:ok, profile} ->
+        {:noreply,
+         socket
+         |> assign(profile: profile, page_title: profile.display_name)
+         |> assign(:profile_form, to_form(Profiles.change_profile(profile)))
+         |> push_event("dialog", %{id: "edit-profile", open: false})}
+
+      {:error, changeset} ->
+        {:noreply, assign(socket, :profile_form, to_form(changeset))}
     end
   end
 
-  def handle_event("uncling", _params, socket) do
-    case current_viewer(socket) do
-      nil ->
-        {:noreply, push_navigate(socket, to: ~p"/users/log-in")}
+  # Choosing a picture starts its upload; picture/3 takes it from there.
+  def handle_event("choose_picture", _params, socket), do: {:noreply, socket}
 
-      viewer ->
-        :ok = Social.uncling(viewer.id, socket.assigns.owner.id)
-        {:noreply, assign_stats(socket, socket.assigns.owner.id, viewer)}
-    end
-  end
-
-  def handle_event("validate_profile", %{"profile" => params}, socket) do
-    if socket.assigns.is_owner do
-      form =
-        socket.assigns.profile
-        |> Profiles.change_profile(params)
-        |> Map.put(:action, :validate)
-        |> to_form()
-
-      {:noreply, assign(socket, :profile_form, form)}
-    else
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("save_profile", %{"profile" => params}, socket) do
-    if socket.assigns.is_owner do
-      case Profiles.update_profile(socket.assigns.profile, params) do
-        {:ok, profile} ->
-          {:noreply,
-           socket
-           |> assign(:profile, profile)
-           |> assign(:profile_form, to_form(Profiles.change_profile(profile)))
-           |> put_flash(:info, "Profile updated.")}
-
-        {:error, changeset} ->
-          {:noreply, assign(socket, :profile_form, to_form(changeset))}
-      end
-    else
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("open_composer", %{"kind" => kind}, socket) do
-    {:noreply, assign(socket, :composer, String.to_existing_atom(kind))}
-  end
-
-  def handle_event("close_composer", _params, socket) do
-    {:noreply, assign(socket, :composer, nil)}
-  end
-
-  def handle_event("validate_images", _params, socket), do: {:noreply, socket}
-  def handle_event("validate_avatar", _params, socket), do: {:noreply, socket}
-  def handle_event("validate_cover", _params, socket), do: {:noreply, socket}
-
-  def handle_event("cancel_upload", %{"ref" => ref}, socket) do
-    {:noreply, cancel_upload(socket, :images, ref)}
-  end
-
-  def handle_event("post_tiding", %{"tiding" => %{"body" => body}}, socket) do
-    with true <- socket.assigns.is_owner,
-         {:ok, _post} <- Posts.create_tiding(socket.assigns.owner.id, %{"body" => body}) do
-      {:noreply,
-       socket
-       |> assign(:composer, nil)
-       |> assign_posts()
-       |> assign(:post_count, Posts.count_for_user(socket.assigns.owner.id))}
-    else
-      _ -> {:noreply, put_flash(socket, :error, "Couldn't post that tiding.")}
-    end
-  end
-
-  def handle_event("post_images", %{"title" => title}, socket) do
-    if socket.assigns.is_owner do
-      uploaded =
-        consume_uploaded_entries(socket, :images, fn %{path: path}, _entry ->
-          with {:ok, processed_path, byte_size} <- ImageProcessor.process(path),
-               {:ok, url} <- Storage.put(processed_path, image_key(), "image/jpeg") do
-            File.rm(processed_path)
-            {:ok, %{url: url, byte_size: byte_size}}
-          end
-        end)
-
-      case uploaded do
-        [] ->
-          {:noreply, put_flash(socket, :error, "Choose at least one image.")}
-
-        images ->
-          case Posts.create_image_post(socket.assigns.owner.id, %{"title" => title}, images) do
-            {:ok, _post} ->
-              {:noreply,
-               socket
-               |> assign(:composer, nil)
-               |> assign_posts()
-               |> assign(:post_count, Posts.count_for_user(socket.assigns.owner.id))}
-
-            {:error, _reason} ->
-              {:noreply, put_flash(socket, :error, "Couldn't post those images.")}
-          end
-      end
-    else
-      {:noreply, socket}
-    end
-  end
-
-  defp image_key, do: "posts/images/#{Ecto.UUID.generate()}.jpg"
-  defp avatar_key, do: "profiles/avatars/#{Ecto.UUID.generate()}.jpg"
-  defp cover_key, do: "profiles/covers/#{Ecto.UUID.generate()}.jpg"
-
-  def handle_progress(:avatar, entry, socket) do
-    if entry.done? and socket.assigns.is_owner do
-      {:noreply, put_profile_image(socket, :avatar, entry, :avatar_url, avatar_key())}
-    else
-      {:noreply, socket}
-    end
-  end
-
-  def handle_progress(:cover, entry, socket) do
-    if entry.done? and socket.assigns.is_owner do
-      {:noreply, put_profile_image(socket, :cover, entry, :cover_url, cover_key())}
-    else
-      {:noreply, socket}
-    end
-  end
-
-  def handle_progress(_upload, _entry, socket), do: {:noreply, socket}
-
-  defp put_profile_image(socket, upload_name, entry, field, key) do
-    url =
+  defp picture(name, %{done?: true} = entry, %{assigns: %{mine?: true}} = socket) do
+    stored =
       consume_uploaded_entry(socket, entry, fn %{path: path} ->
-        with {:ok, processed_path, _byte_size} <- ImageProcessor.process(path),
-             {:ok, url} <- Storage.put(processed_path, key, "image/jpeg") do
-          File.rm(processed_path)
+        with {:ok, processed, _size} <- ImageProcessor.process(path),
+             key = "profiles/#{name}s/#{Ecto.UUID.generate()}.jpg",
+             {:ok, url} <- Storage.put(processed, key, "image/jpeg") do
+          File.rm(processed)
           {:ok, url}
+        else
+          _ -> {:ok, nil}
         end
       end)
 
-    case Profiles.update_profile(socket.assigns.profile, %{Atom.to_string(field) => url}) do
-      {:ok, profile} ->
-        assign(socket, :profile, profile)
-
-      {:error, _changeset} ->
-        put_flash(socket, :error, "Couldn't save that #{upload_name} image.")
+    with url when url != nil <- stored,
+         {:ok, profile} <-
+           Profiles.update_profile(socket.assigns.profile, %{"#{name}_url" => url}) do
+      {:noreply, assign(socket, :profile, profile)}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "That isn't a picture we can use. Try another.")}
     end
   end
 
+  defp picture(_name, _entry, socket), do: {:noreply, socket}
+
+  defp numbers({news, _id}, %{assigns: %{owner: owner}} = socket)
+       when news in [:new_post, :post_deleted],
+       do: {:cont, assign(socket, :post_count, Posts.count_for_user(owner.id))}
+
+  defp numbers(_message, socket), do: {:cont, socket}
+
   @impl true
-  def handle_info({:stats_updated, _user_id}, socket) do
-    {:noreply, assign_stats(socket, socket.assigns.owner.id, current_viewer(socket))}
-  end
+  def handle_info({:stats_updated, _user_id}, socket), do: {:noreply, assign_stats(socket)}
+  def handle_info(_message, socket), do: {:noreply, socket}
 
-  def handle_info({:gathering_live_notification, gathering_id, broadcaster_name, title}, socket) do
-    banner = %{id: gathering_id, broadcaster_name: broadcaster_name, title: title}
-    {:noreply, assign(socket, :live_now, [banner | socket.assigns.live_now])}
-  end
-
-  defp current_viewer(socket),
-    do: socket.assigns.current_scope && socket.assigns.current_scope.user
+  # ── Render ────────────────────────────────────────────────────────────
 
   @impl true
   def render(assigns) do
-    ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope} active={:profile}>
-      <div class="mx-auto max-w-2xl">
-        <div
-          :if={@profile.cover_url || @is_owner}
-          class="relative h-36 sm:h-52 rounded-lg overflow-hidden bg-sunken group/cover"
-        >
-          <img
-            :if={@profile.cover_url}
-            src={@profile.cover_url}
-            class="absolute inset-0 w-full h-full object-cover"
-          />
-          <form :if={@is_owner} id="cover-form" phx-change="validate_cover">
-            <label class="btn btn-sm absolute right-3 bottom-3 bg-surface!">
-              <.icon name="hero-camera" /> Change cover
-              <.live_file_input upload={@uploads.cover} class="sr-only" />
-            </label>
-          </form>
-        </div>
+    assigns =
+      assign(assigns,
+        room: Enum.find(assigns.on_air, &(&1.gathering.user_id == assigns.owner.id)),
+        name: assigns.profile.display_name
+      )
 
-        <header class="pt-5 pb-6 space-y-4">
+    ~H"""
+    <Layouts.app flash={@flash} current_scope={@current_scope} active={@mine? && :profile}>
+      <div class="mx-auto max-w-2xl">
+        {cover(assigns)}
+
+        <header class="relative">
           <div class="flex items-end justify-between gap-4">
-            <div class="relative shrink-0">
-              <.avatar
-                avatar_url={@profile.avatar_url}
-                display_name={@profile.display_name}
-                size="size-20 sm:size-24"
-              />
-              <form :if={@is_owner} id="avatar-form" phx-change="validate_avatar">
+            <div class={["relative shrink-0", (@profile.cover_url || @mine?) && "-mt-12 ml-3"]}>
+              <div class="rounded-full border-4 border-paper bg-paper">
+                <.avatar
+                  avatar_url={@profile.avatar_url}
+                  display_name={@name}
+                  size="size-24 sm:size-28"
+                />
+              </div>
+              <form :if={@mine?} id="avatar-form" phx-change="choose_picture">
                 <label
-                  class="btn btn-icon rounded-full absolute -right-2 -bottom-1 bg-surface!"
-                  title="Change photo"
+                  class="btn btn-icon btn-round absolute right-0 bottom-0 bg-surface! has-focus-visible:outline-2 has-focus-visible:outline-red"
+                  title="Change your photo"
                 >
                   <.icon name="hero-camera" />
+                  <span class="sr-only">Change your photo</span>
                   <.live_file_input upload={@uploads.avatar} class="sr-only" />
                 </label>
               </form>
             </div>
 
-            <div :if={!@is_owner} class="shrink-0">
-              <button :if={!@clinging?} phx-click="cling" class="btn btn-primary">Cling</button>
-              <button :if={@clinging?} phx-click="uncling" class="btn">Clinging</button>
+            <div class="flex gap-2 pb-1">
+              <.share_button path={~p"/profile/#{@owner.id}"} title={"#{@name} on Khenes"} />
+              <.cling_button
+                :if={!@mine?}
+                id="cling"
+                user_id={@owner.id}
+                clinging?={@clinging?}
+              />
+              <button
+                :if={@mine?}
+                type="button"
+                id="edit"
+                data-dialog-open="edit-profile"
+                class="btn btn-sm"
+              >
+                Edit profile
+              </button>
             </div>
-            <button
-              :if={@is_owner}
-              type="button"
-              phx-click={show_modal("edit-profile-modal")}
-              class="btn btn-sm"
-            >
-              <.icon name="hero-pencil-square" /> Edit Profile
-            </button>
           </div>
 
-          <div class="min-w-0">
-            <h1 class="title">{@profile.display_name}</h1>
-            <p :if={@is_owner} class="meta break-all">{@owner.email}, only you can see this</p>
-          </div>
-          <p :if={@profile.tagline not in [nil, ""]} class="font-serif italic text-xl text-red">
+          <h1 class="title mt-4">{@name}</h1>
+          <p :if={@profile.tagline not in [nil, ""]} class="mt-1.5 text-lg text-ink-2">
             {@profile.tagline}
           </p>
-          <p
+          <.words
             :if={@profile.bio not in [nil, ""]}
-            class="leading-relaxed text-ink-2 whitespace-pre-line"
-            phx-no-format
-          >{@profile.bio}</p>
+            text={@profile.bio}
+            class="mt-4 leading-relaxed max-w-xl"
+          />
+          <button
+            :if={@mine? && @profile.tagline in [nil, ""]}
+            type="button"
+            data-dialog-open="edit-profile"
+            class="link mt-1.5 text-sm"
+          >
+            Say in one line who you are
+          </button>
         </header>
 
-        <div class="grid grid-cols-4 gap-3 border-y border-rule">
-          <.stat count={@post_count} label="Posts" />
-          <.stat count={@gathering_count} label="Gatherings" />
+        <.link
+          :if={@room}
+          id="live-banner"
+          navigate={~p"/gatherings/#{@room.gathering.id}"}
+          class="note note-alert mt-6 flex items-center gap-4"
+        >
+          <span class="flex-1 min-w-0">
+            <span class="live">Live now</span>
+            <span class="block text-base font-semibold truncate">{@room.gathering.title}</span>
+          </span>
+          <span class="btn btn-primary btn-sm shrink-0">{if @mine?, do: "Open", else: "Join"}</span>
+        </.link>
+
+        <div id="stats" class="mt-6 grid grid-cols-4 gap-3 border-y border-rule">
+          <.stat count={@post_count} label={plural(@post_count, "Post")} />
+          <.stat count={@gathering_count} label={plural(@gathering_count, "Gathering")} />
           <.stat
             count={@clinger_count}
-            label="Clingers"
+            label={plural(@clinger_count, "Clinger")}
             navigate={~p"/profile/#{@owner.id}/clingers"}
           />
-          <.stat count={@cling_count} label="Clings" navigate={~p"/profile/#{@owner.id}/clings"} />
-        </div>
-
-        <div :if={@is_owner} class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-5">
-          <.action_pill
-            icon="hero-microphone"
-            label="Start Gathering"
-            phx-click={JS.navigate(~p"/gatherings/new")}
-          />
-          <.action_pill
-            icon="hero-photo"
-            label="Upload Image"
-            phx-click="open_composer"
-            phx-value-kind="image"
-          />
-          <.action_pill
-            icon="hero-megaphone"
-            label="Tidings"
-            phx-click="open_composer"
-            phx-value-kind="tiding"
-          />
-          <.action_pill
-            icon="hero-signal"
-            label="Join Gathering"
-            phx-click={JS.navigate(~p"/gatherings")}
+          <.stat
+            count={@cling_count}
+            label={plural(@cling_count, "Cling")}
+            navigate={~p"/profile/#{@owner.id}/clings"}
           />
         </div>
 
-        <div class="pt-6 space-y-5">
-          <div :if={@live_now != []} class="space-y-2">
-            <.link
-              :for={banner <- @live_now}
-              navigate={~p"/gatherings/#{banner.id}"}
-              class="note note-alert block"
-            >
-              <span class="live">Live</span>
-              <span class="block font-semibold truncate">
-                {banner.broadcaster_name} is live now: {banner.title}
-              </span>
-            </.link>
-          </div>
+        <div :if={@mine?} class="mt-6">
+          <.live_component module={Composer} id="composer-live" viewer={@user} open={@composing} />
+        </div>
 
-          <div :if={@is_owner || @posts != []} class="flex items-center gap-3 overflow-x-auto py-1">
-            <.new_post_circle :if={@is_owner} phx-click="open_composer" phx-value-kind="tiding" />
-            <.post_circle
-              :for={post <- Enum.take(@posts, 8)}
-              post={post}
-              navigate={~p"/posts/#{post.id}"}
-            />
-          </div>
-
-          <form :if={@composer == :tiding} phx-submit="post_tiding" class="panel space-y-3">
-            <label class="block">
-              <span class="heading block mb-3">New tiding</span>
-              <textarea
-                name="tiding[body]"
-                class="field"
-                placeholder="What do you want to share with your clings today?"
-                rows="4"
-                required
-              ></textarea>
-            </label>
-            <div class="flex justify-end gap-2">
-              <button type="button" phx-click="close_composer" class="btn btn-quiet btn-sm">
-                Cancel
-              </button>
-              <button type="submit" class="btn btn-primary btn-sm">Publish</button>
-            </div>
-          </form>
-
-          <form
-            :if={@composer == :image}
-            phx-submit="post_images"
-            phx-change="validate_images"
-            id="image-upload-form"
-            class="panel space-y-3"
+        <nav class="tabs mt-6" aria-label="What to show">
+          <.link
+            :for={
+              {show, name} <- [
+                {nil, "All"},
+                {"recordings", "Recordings"},
+                {"photos", "Photos"},
+                {"tidings", "Tidings"}
+              ]
+            }
+            patch={
+              if show, do: ~p"/profile/#{@owner.id}?show=#{show}", else: ~p"/profile/#{@owner.id}"
+            }
+            class="tab"
+            aria-current={@show == show && "page"}
           >
-            <h2 class="heading">New photo set</h2>
-            <.live_file_input upload={@uploads.images} class="field text-sm" />
+            {name}
+          </.link>
+        </nav>
 
-            <div :for={entry <- @uploads.images.entries} class="flex items-center gap-3">
-              <.live_img_preview entry={entry} class="h-12 w-12 object-cover rounded-md shrink-0" />
-              <progress value={entry.progress} max="100" class="flex-1 h-2 accent-red">
-                {entry.progress}%
-              </progress>
-              <button
-                type="button"
-                phx-click="cancel_upload"
-                phx-value-ref={entry.ref}
-                class="btn btn-quiet btn-icon"
-                aria-label="Remove photo"
-              >
-                <.icon name="hero-x-mark" />
-              </button>
-            </div>
-
-            <input type="text" name="title" placeholder="Caption (optional)" class="field" />
-
-            <div class="flex justify-end gap-2">
-              <button type="button" phx-click="close_composer" class="btn btn-quiet btn-sm">
-                Cancel
-              </button>
-              <button type="submit" class="btn btn-primary btn-sm">Publish photos</button>
-            </div>
-          </form>
-
-          <div :if={@posts != []} class="rows">
-            <.post_row :for={post <- @posts} post={post} navigate={~p"/posts/#{post.id}"} />
-          </div>
-
-          <p :if={@posts == []} class="meta py-10 border-y border-rule">No posts yet.</p>
-        </div>
+        <List.posts list={@list} posts={@streams.posts} label={"Posts by #{@name}"}>
+          <:empty>
+            <p id="nothing" class="py-12 text-ink-2">
+              {nothing(@show, @mine?, @name)}
+            </p>
+          </:empty>
+        </List.posts>
       </div>
 
-      <.modal :if={@is_owner} id="edit-profile-modal">
-        <h3 class="heading pb-4 pr-8">Edit Profile</h3>
+      <.dialog :if={@mine?} id="edit-profile" title="Edit profile">
         <.form
           for={@profile_form}
           id="edit-profile-form"
@@ -442,35 +296,64 @@ defmodule KhenesWeb.ProfileLive do
           phx-submit="save_profile"
           class="space-y-4"
         >
-          <.input field={@profile_form[:display_name]} type="text" label="Display Name" required />
+          <.input
+            field={@profile_form[:display_name]}
+            type="text"
+            label="Name"
+            maxlength="80"
+            required
+          />
           <.input
             field={@profile_form[:tagline]}
             type="text"
             label="Tagline"
-            placeholder="A short line under your name"
+            maxlength="160"
+            placeholder="One line about you, under your name"
           />
           <.input
             field={@profile_form[:bio]}
             type="textarea"
             label="Bio"
-            placeholder="Tell people about yourself"
+            maxlength="2000"
+            placeholder="Who you are and what you talk about"
             rows="4"
           />
-          <div class="flex justify-end gap-2">
-            <button
-              type="button"
-              phx-click={hide_modal("edit-profile-modal")}
-              class="btn btn-quiet btn-sm"
-            >
-              Cancel
-            </button>
-            <button type="submit" phx-disable-with="Saving..." class="btn btn-primary btn-sm">
-              Save changes
-            </button>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" data-dialog-close class="btn btn-quiet">Cancel</button>
+            <button type="submit" phx-disable-with="Saving…" class="btn btn-primary">Save</button>
           </div>
         </.form>
-      </.modal>
+      </.dialog>
     </Layouts.app>
     """
   end
+
+  defp cover(assigns) do
+    ~H"""
+    <div
+      :if={@profile.cover_url || @mine?}
+      class="relative h-36 sm:h-52 rounded-lg overflow-hidden bg-sunken"
+    >
+      <img
+        :if={@profile.cover_url}
+        src={@profile.cover_url}
+        alt=""
+        class="absolute inset-0 size-full object-cover"
+      />
+      <form :if={@mine?} id="cover-form" phx-change="choose_picture">
+        <label class="btn btn-sm absolute right-3 bottom-3 bg-surface! has-focus-visible:outline-2 has-focus-visible:outline-red">
+          <.icon name="hero-camera" />
+          {if @profile.cover_url, do: "Change cover", else: "Add a cover"}
+          <.live_file_input upload={@uploads.cover} class="sr-only" />
+        </label>
+      </form>
+    </div>
+    """
+  end
+
+  defp nothing(nil, true, _name), do: "Nothing here yet. Your first tiding goes right above."
+  defp nothing(nil, false, name), do: "#{name} hasn't posted anything yet."
+  defp nothing(show, true, _name) when is_map_key(@kinds, show), do: "You have no #{show} yet."
+  defp nothing(show, false, _name) when is_map_key(@kinds, show), do: "No #{show} yet."
+  defp nothing(_other, mine?, name), do: nothing(nil, mine?, name)
 end

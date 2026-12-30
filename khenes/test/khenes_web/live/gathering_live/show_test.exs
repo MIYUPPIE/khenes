@@ -309,6 +309,7 @@ defmodule KhenesWeb.GatheringLive.ShowTest do
 
     test "appear as they are said, for listeners and host alike", context do
       %{conn: conn, guest: guest, host: host, room: room} = context
+      start_supervised!({FakePipeline, gathering_id: room.id, test_pid: self()})
       lv = enter(conn, room)
       {:ok, studio, _html} = guest |> log_in_user(host) |> live(~p"/gatherings/new")
 

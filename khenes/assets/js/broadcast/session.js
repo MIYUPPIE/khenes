@@ -231,7 +231,7 @@ function connectSource() {
 }
 
 const REFUSED = {
-  over: "You were offline too long, so the room closed. Everything heard until then is kept.",
+  over: "The line was down too long, so the room closed. Everything heard until then is kept.",
   taken: "You're already live from another tab or device.",
 }
 

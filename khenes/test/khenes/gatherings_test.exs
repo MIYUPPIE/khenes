@@ -172,6 +172,47 @@ defmodule Khenes.GatheringsTest do
       assert {:error, _} = Gatherings.rename(room, " ")
     end
 
+    test "a room going live, changing its name and ending is announced to every list" do
+      {:ok, room} = Gatherings.create_gathering(user_fixture().id, %{"title" => "Dawn"})
+      Phoenix.PubSub.subscribe(Khenes.PubSub, "gatherings")
+      # Other tests open rooms as well, so look for this one by what is listed.
+      listed = fn ->
+        assert_receive :rooms_changed
+        Enum.find(Gatherings.list_live(), &(&1.id == room.id))
+      end
+
+      :ok = Gatherings.mark_live!(room.id)
+      assert %{title: "Dawn"} = listed.()
+      {:ok, _} = Gatherings.rename(room, "Sunrise")
+      assert %{title: "Sunrise"} = listed.()
+      :ok = Gatherings.mark_ended!(room.id)
+      assert listed.() == nil
+    end
+
+    test "a room ends once" do
+      {:ok, room} = Gatherings.create_gathering(user_fixture().id, %{"title" => "Evening"})
+      :ok = Gatherings.mark_live!(room.id)
+      first = DateTime.add(DateTime.utc_now(:second), -60)
+
+      assert :ok = Gatherings.mark_ended!(room.id, first)
+      assert :already_ended = Gatherings.mark_ended!(room.id)
+      assert Gatherings.get!(room.id).ended_at == first
+    end
+
+    test "what was written down on the way is not lost with the server" do
+      {:ok, room} = Gatherings.create_gathering(user_fixture().id, %{"title" => "Evening"})
+      :ok = Gatherings.mark_live!(room.id)
+
+      :ok =
+        Gatherings.keep_tally(room.id, %{listeners: 7, peak_listeners: 5, hearts: 9, torches: 2})
+
+      # The room has been opened again since, and knows of one person only.
+      Khenes.Rooms.join(room.id, %{key: "a", user_id: nil, name: "Listener", avatar_url: nil})
+      :ok = Gatherings.mark_ended!(room.id)
+
+      assert %{listeners: 7, peak_listeners: 5, hearts: 9, torches: 2} = Gatherings.get!(room.id)
+    end
+
     test "ending a room keeps how it went" do
       {:ok, room} = Gatherings.create_gathering(user_fixture().id, %{"title" => "Evening"})
       :ok = Gatherings.mark_live!(room.id)

@@ -4,7 +4,7 @@ import {LiveSocket} from "phoenix_live_view"
 import topbar from "../vendor/topbar"
 import {hooks as colocated} from "phoenix-colocated/khenes"
 import "./broadcast/controls.js"
-import {hooks} from "./hooks/index.js"
+import {hooks, lengthOf} from "./hooks/index.js"
 import {calm} from "./ui/motion.mjs"
 import {prefs} from "./ui/prefs.mjs"
 import {beforeUpdate} from "./ui/press.js"
@@ -28,15 +28,18 @@ window.addEventListener("phx:page-loading-stop", () => {
   topbar.hide()
   leaving = false
 })
-// Only going back restores the length of the feed; following a link to it
+// Going back restores the length of a list of posts; following a link to it
 // starts at the top.
 window.addEventListener("phx:navigate", ({detail}) => (back = Boolean(detail.pop)))
 
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
-  params: () => ({
+  // What a page needs to come back as it was, also after a lost connection:
+  // how many posts it showed, and the form someone had open.
+  params: view => ({
     _csrf_token: document.querySelector("meta[name='csrf-token']").content,
-    feed: back ? Number(sessionStorage.getItem("khenes:feed")) || 0 : 0,
+    posts: view?.querySelector("[phx-hook=Feed]")?.childElementCount || (back ? lengthOf(location.pathname) : 0),
+    composing: view?.querySelector("[data-composing]")?.dataset.composing,
   }),
   hooks: {...colocated, ...hooks},
   dom: {

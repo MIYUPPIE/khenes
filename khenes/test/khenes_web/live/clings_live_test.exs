@@ -6,99 +6,73 @@ defmodule KhenesWeb.ClingsLiveTest do
 
   alias Khenes.{Profiles, Social}
 
+  # Bob clings to Alice, Alice clings to Carol.
   setup do
-    %{alice: user_fixture(), bob: user_fixture(), carol: user_fixture()}
+    [alice, bob, carol] = [user_fixture(), user_fixture(), user_fixture()]
+    {:ok, _} = Social.cling(bob.id, alice.id)
+    {:ok, _} = Social.cling(alice.id, carol.id)
+    %{alice: alice, bob: bob, carol: carol}
   end
 
-  describe "the clingers tab" do
-    test "lists everyone who follows the profile owner", %{conn: conn, alice: alice, bob: bob} do
-      {:ok, _} = Social.cling(bob.id, alice.id)
-
-      {:ok, _lv, html} = live(conn, ~p"/profile/#{alice.id}/clingers")
-
-      bob_profile = Profiles.get_or_create!(bob)
-      assert html =~ bob_profile.display_name
-      assert html =~ "1 Clingers"
-    end
-
-    test "shows an empty state when nobody clings to the owner", %{conn: conn, alice: alice} do
-      {:ok, _lv, html} = live(conn, ~p"/profile/#{alice.id}/clingers")
-      assert html =~ "No Clingers yet."
-    end
+  defp clingers(conn, owner) do
+    {:ok, lv, _html} = live(conn, ~p"/profile/#{owner.id}/clingers")
+    lv
   end
 
-  describe "the clings tab" do
-    test "lists everyone the profile owner follows", %{conn: conn, alice: alice, bob: bob} do
-      {:ok, _} = Social.cling(alice.id, bob.id)
+  test "each list has its people, and one leads to the other", %{conn: conn} = c do
+    lv = clingers(conn, c.alice)
+    assert has_element?(lv, "nav.tabs a[aria-current=page]", "1 Clinger")
+    assert has_element?(lv, "#person-#{c.bob.id}", Profiles.get_or_create!(c.bob).display_name)
+    refute has_element?(lv, "#person-#{c.carol.id}")
 
-      {:ok, _lv, html} = live(conn, ~p"/profile/#{alice.id}/clings")
-
-      bob_profile = Profiles.get_or_create!(bob)
-      assert html =~ bob_profile.display_name
-      assert html =~ "1 Clings"
-    end
-
-    test "switching tabs patches to the other list without a full remount", %{
-      conn: conn,
-      alice: alice,
-      bob: bob
-    } do
-      {:ok, _} = Social.cling(alice.id, bob.id)
-      {:ok, lv, _html} = live(conn, ~p"/profile/#{alice.id}/clingers")
-
-      html = lv |> element("a", "1 Clings") |> render_click()
-      bob_profile = Profiles.get_or_create!(bob)
-      assert html =~ bob_profile.display_name
-    end
+    lv |> element("nav.tabs a[href$='/clings']") |> render_click()
+    assert_patch(lv, ~p"/profile/#{c.alice.id}/clings")
+    assert has_element?(lv, "nav.tabs a[aria-current=page]", "1 Cling")
+    assert has_element?(lv, "#person-#{c.carol.id}")
+    refute has_element?(lv, "#person-#{c.bob.id}")
   end
 
-  describe "clinging from the list" do
-    test "an anonymous visitor clicking Cling is redirected to log in", %{
-      conn: conn,
-      alice: alice,
-      bob: bob
-    } do
-      {:ok, _} = Social.cling(bob.id, alice.id)
-      {:ok, lv, _html} = live(conn, ~p"/profile/#{alice.id}/clingers")
-
-      {:error, {:live_redirect, %{to: to}}} =
-        lv |> element("button", "Cling") |> render_click()
-
-      assert to == ~p"/users/log-in"
-    end
-
-    test "a signed-in visitor can cling and uncling straight from the list", %{
-      conn: conn,
-      alice: alice,
-      bob: bob,
-      carol: carol
-    } do
-      {:ok, _} = Social.cling(bob.id, alice.id)
-      {:ok, lv, html} = live(log_in_user(conn, carol), ~p"/profile/#{alice.id}/clingers")
-      refute html =~ "Clinging"
-
-      html = lv |> element("button", "Cling") |> render_click()
-      assert html =~ "Clinging"
-      assert Social.clinging?(carol.id, bob.id)
-
-      html = lv |> element("button", "Clinging") |> render_click()
-      refute html =~ "Clinging"
-      refute Social.clinging?(carol.id, bob.id)
-    end
-
-    test "the owner does not see a Cling button next to their own row", %{
-      conn: conn,
-      alice: alice,
-      bob: bob
-    } do
-      {:ok, _} = Social.cling(bob.id, alice.id)
-      {:ok, _lv, html} = live(log_in_user(conn, bob), ~p"/profile/#{alice.id}/clingers")
-
-      refute html =~ ">Cling<"
-    end
+  test "an empty list says so, and tells its owner what to do", %{conn: conn, bob: bob} do
+    assert has_element?(clingers(conn, bob), "#nobody", "Nobody clings to")
+    assert has_element?(clingers(log_in_user(conn, bob), bob), "#nobody", "Go live or post")
   end
 
-  test "unknown profile id renders 404", %{conn: conn} do
+  test "clinging from the list goes on and off", %{
+    conn: conn,
+    alice: alice,
+    bob: bob,
+    carol: carol
+  } do
+    lv = clingers(log_in_user(conn, carol), alice)
+    button = "#person-#{bob.id}-cling"
+
+    lv |> element(button) |> render_click()
+    assert has_element?(lv, "#{button}[aria-pressed=true]")
+    assert Social.clinging?(carol.id, bob.id)
+
+    lv |> element(button) |> render_click()
+    assert has_element?(lv, "#{button}[aria-pressed=false]")
+    refute Social.clinging?(carol.id, bob.id)
+  end
+
+  test "clinging needs an account", %{conn: conn, alice: alice, bob: bob} do
+    assert {:error, {:live_redirect, %{to: "/users/log-in"}}} =
+             conn |> clingers(alice) |> element("#person-#{bob.id}-cling") |> render_click()
+  end
+
+  test "you are named, and cannot cling to yourself", %{conn: conn, alice: alice, bob: bob} do
+    lv = clingers(log_in_user(conn, bob), alice)
+    assert has_element?(lv, "#person-#{bob.id}", "You")
+    refute has_element?(lv, "#person-#{bob.id}-cling")
+  end
+
+  test "the numbers follow while the page is open", %{conn: conn, alice: alice, carol: carol} do
+    lv = clingers(conn, alice)
+    {:ok, _} = Social.cling(carol.id, alice.id)
+    assert has_element?(lv, "nav.tabs a[aria-current=page]", "2 Clingers")
+  end
+
+  test "an unknown id is a 404", %{conn: conn} do
     assert_raise Ecto.NoResultsError, fn ->
       live(conn, ~p"/profile/#{Ecto.UUID.generate()}/clingers")
     end

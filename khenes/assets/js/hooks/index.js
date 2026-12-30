@@ -44,10 +44,14 @@ const Copy = {
   },
 }
 
-// Keeps what someone is writing if they leave the page or lose signal.
+// Keeps what someone is writing if they leave the page or lose signal, until the
+// server says it is published. The form is gone by then, so this waits outside.
+const draftKey = name => `khenes:draft:${name}`
+window.addEventListener("phx:published", ({detail}) => localStorage.removeItem(draftKey(detail.draft)))
+
 const Draft = {
   mounted() {
-    this.key = `khenes:draft:${this.el.dataset.draft}`
+    this.key = draftKey(this.el.dataset.draft)
     this.counter = document.getElementById(this.el.dataset.counter)
     const saved = this.read()
     if (saved && !this.el.value) {
@@ -55,11 +59,11 @@ const Draft = {
       this.el.dispatchEvent(new Event("input", {bubbles: true}))
     }
     this.el.addEventListener("input", () => (this.write(this.el.value), this.count()))
-    this.handleEvent("published", () => this.write(""))
     this.count()
     this.el.focus()
   },
   updated() {
+    if (!this.el.value) this.el.value = this.read() ?? ""
     this.count()
   },
   read() {
@@ -83,17 +87,29 @@ const Draft = {
   },
 }
 
-// Remembers how far down the feed someone had got, so Back returns to the same
-// post and not to a shorter page (see app.js, which sends it when rejoining).
+// A list of posts that goes on as it is read. It asks for more a screen before
+// the end, and remembers how long it had become, so that Back returns to the
+// same post and not to a shorter page (app.js sends the number).
+const key = path => `khenes:posts:${path}`
+export const lengthOf = path => Number(sessionStorage.getItem(key(path))) || 0
+
 const Feed = {
   mounted() {
-    this.keep()
+    this.path = location.pathname
+    this.near = new IntersectionObserver(entries => {
+      if (entries.at(-1).isIntersecting) this.pushEvent("more", {})
+    }, {rootMargin: "0px 0px 900px"})
+    this.updated()
   },
+  // Watching again reports at once, so a short page fills a tall screen.
   updated() {
-    this.keep()
+    sessionStorage.setItem(key(this.path), this.el.childElementCount)
+    this.near.disconnect()
+    const more = document.getElementById(this.el.dataset.more)
+    if (more) this.near.observe(more)
   },
-  keep() {
-    sessionStorage.setItem("khenes:feed", this.el.childElementCount)
+  destroyed() {
+    this.near.disconnect()
   },
 }
 

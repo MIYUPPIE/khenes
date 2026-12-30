@@ -39,6 +39,10 @@ defmodule KhenesWeb.KhenesComponentsTest do
     assert KhenesComponents.plural(12, "person", "people") == "people"
   end
 
+  test "a flash is shown as the row it is" do
+    assert %Phoenix.LiveView.JS{ops: [["show", %{display: "flex"}]]} = CoreComponents.show("#a")
+  end
+
   describe "logo/1" do
     test "is named, drawn in the brand red, and leaves the small print out" do
       html = render_component(&CoreComponents.logo/1, %{})

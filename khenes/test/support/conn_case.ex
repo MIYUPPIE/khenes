@@ -78,4 +78,13 @@ defmodule KhenesWeb.ConnCase do
   defp maybe_set_token_authenticated_at(token, authenticated_at) do
     Khenes.AccountsFixtures.override_token_authenticated_at(token, authenticated_at)
   end
+
+  @doc """
+  Waits until news from elsewhere has reached the components of a page. The page
+  hears it first and then tells the component, so looking once can be too early.
+  """
+  def settle(lv) do
+    Phoenix.LiveViewTest.render(lv)
+    lv
+  end
 end

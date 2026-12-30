@@ -164,6 +164,15 @@ defmodule Khenes.Social do
     end
   end
 
+  @doc "What the Cling button does: clings, or lets go. Returns whether they cling now."
+  def toggle_cling(clinger_id, clinged_id) do
+    if clinging?(clinger_id, clinged_id),
+      do: uncling(clinger_id, clinged_id),
+      else: cling(clinger_id, clinged_id)
+
+    clinging?(clinger_id, clinged_id)
+  end
+
   defp broadcast_stats(user_id) do
     Phoenix.PubSub.broadcast(Khenes.PubSub, "user:#{user_id}:stats", {:stats_updated, user_id})
   end

@@ -136,8 +136,17 @@ async function openPage(send, sessions, browserContextId, {width = 1280, height 
     },
 
     async type(selector, text) {
+      await page.until(`!!document.querySelector(${JSON.stringify(selector)})`, selector)
       await page.eval(`document.querySelector(${JSON.stringify(selector)}).focus()`)
       await call("Input.insertText", {text})
+    },
+
+    // What choosing files in the browser's own window does.
+    async choose(selector, files) {
+      await page.until(`!!document.querySelector(${JSON.stringify(selector)})`, selector)
+      const {root} = await call("DOM.getDocument")
+      const {nodeId} = await call("DOM.querySelector", {nodeId: root.nodeId, selector})
+      await call("DOM.setFileInputFiles", {nodeId, files})
     },
 
     async press(key, modifiers = 0) {

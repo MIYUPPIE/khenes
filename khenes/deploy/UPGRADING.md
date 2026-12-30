@@ -34,6 +34,7 @@ version that brought the redesign (30 December 2026):
 1. `/app/bin/khenes eval "Khenes.Release.draw_waveforms()"` draws the waveform of
    every recording published before there were any. It can be run again safely.
 2. Restart when nobody is live. A restart ends the Gatherings that are on the air.
+   What was heard until then is still published as a recording.
 
 `/app/bin/khenes eval "Khenes.Release.engagement()"` prints how much people
 listen, come back and answer each other over the last seven days.

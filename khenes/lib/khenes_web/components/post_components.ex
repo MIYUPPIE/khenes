@@ -1,7 +1,11 @@
 defmodule KhenesWeb.PostComponents do
   @moduledoc """
-  Posts wherever they are listed: cards in a feed, rows on a profile, and
-  their comments.
+  A post as it looks in a list, and the parts it shares with its own page: the
+  words, the photos, the recording.
+
+  Nothing here answers a press. Hearts, torches and comments belong to
+  `KhenesWeb.PostLive.Actions`; playing, swiping and menus are done in
+  `assets/js`, which finds what it needs by data attributes.
   """
   use Phoenix.Component
 
@@ -10,501 +14,342 @@ defmodule KhenesWeb.PostComponents do
     router: KhenesWeb.Router,
     statics: KhenesWeb.static_paths()
 
+  import KhenesWeb.CoreComponents, only: [icon: 1]
+
+  import KhenesWeb.KhenesComponents,
+    only: [avatar: 1, format_duration: 1, plural: 2, plural: 3, time: 1]
+
+  import KhenesWeb.PlayerComponents
+
   alias Phoenix.LiveView.JS
 
-  import KhenesWeb.CoreComponents, only: [icon: 1, modal: 1, show_modal: 2]
-  import KhenesWeb.KhenesComponents, only: [avatar: 1, format_duration: 1, time_ago: 1]
+  # Longer than this and a card shows the start, with a way to the rest.
+  @long 480
 
-  attr :icon, :string, required: true
-  attr :label, :string, required: true
-  attr :rest, :global
+  @doc """
+  One post in a list. `engagement` is one entry of
+  `Khenes.Posts.engagement_for/2`; `viewer` is whoever is looking, or `nil`.
+  """
+  attr :id, :string, required: true
+  attr :post, :any, required: true
+  attr :engagement, :map, required: true
+  attr :viewer, :any, default: nil
 
-  def action_pill(assigns) do
+  def post_card(assigns) do
+    assigns = assign(assigns, :mine?, assigns.viewer != nil and mine?(assigns))
+
     ~H"""
-    <button type="button" class="btn btn-sm" {@rest}>
-      <.icon name={@icon} />
-      {@label}
-    </button>
+    <article
+      id={@id}
+      data-card
+      tabindex="-1"
+      aria-label={"#{@post.user.profile.display_name}: #{headline(@post)}"}
+      class="py-6 border-b border-rule scroll-mt-20 focus:outline-none"
+    >
+      <div class="flex items-center gap-3">
+        <.byline post={@post} class="flex-1" />
+        <details :if={@mine?} id={"menu-#{@post.id}"} data-menu>
+          <summary class="btn btn-quiet btn-icon -mr-2" aria-label="More about this post">
+            <.icon name="hero-ellipsis-horizontal" class="size-5" />
+          </summary>
+          <div class="menu">
+            <.link navigate={~p"/posts/#{@post.id}"} class="menu-item" data-menu-close>
+              <.icon name="hero-arrow-top-right-on-square" class="size-4.5 text-ink-3" /> Open
+            </.link>
+            <button
+              type="button"
+              id={"delete-#{@post.id}"}
+              class="menu-item"
+              data-menu-close
+              data-dialog-open="delete-post"
+              phx-click={JS.push("ask_delete", value: %{id: @post.id})}
+            >
+              <.icon name="hero-trash" class="size-4.5 text-ink-3" /> Delete
+            </button>
+          </div>
+        </details>
+      </div>
+
+      <div class="mt-4">
+        <%= case @post.kind do %>
+          <% :tiding -> %>
+            <.words
+              text={@post.body}
+              class={[
+                "font-serif",
+                if(short?(@post.body), do: "text-2xl leading-snug", else: "text-xl leading-relaxed"),
+                long?(@post.body) && "line-clamp-8"
+              ]}
+            />
+            <.link
+              :if={long?(@post.body)}
+              navigate={~p"/posts/#{@post.id}"}
+              class="link mt-2 inline-block text-sm"
+            >
+              Read on
+            </.link>
+          <% :image_set -> %>
+            <.photos post={@post} />
+            <.words :if={@post.title not in [nil, ""]} text={@post.title} class="mt-3" />
+          <% :audio -> %>
+            <.recording post={@post} listeners={@engagement.listener_count} />
+        <% end %>
+      </div>
+
+      <.live_component
+        module={KhenesWeb.PostLive.Actions}
+        id={"actions-#{@post.id}"}
+        post={@post}
+        engagement={@engagement}
+        viewer={@viewer}
+        class="mt-3"
+      />
+    </article>
     """
   end
 
-  @doc """
-  A single compact profile row: icon + title + muted meta.
-  """
+  defp mine?(%{viewer: viewer, post: post}), do: viewer.id == post.user_id
+
+  @doc "Who posted it and when. The time is the way to the post's own page."
   attr :post, :any, required: true
-  attr :navigate, :any, required: true
+  attr :class, :any, default: nil
 
-  def post_row(assigns) do
+  def byline(assigns) do
     ~H"""
-    <.link navigate={@navigate} class="row">
-      <.icon name={row_icon(@post.kind)} class="size-5 shrink-0 text-ink-3" />
-      <span class="flex-1 min-w-0">
-        <span class="row-title block truncate">{row_title(@post)}</span>
-        <span :if={row_meta(@post)} class="meta block truncate">{row_meta(@post)}</span>
-      </span>
-      <span class="meta shrink-0">{time_ago(@post.inserted_at)}</span>
-    </.link>
-    """
-  end
-
-  defp row_icon(:audio), do: "hero-musical-note"
-  defp row_icon(:image_set), do: "hero-photo"
-  defp row_icon(:tiding), do: "hero-megaphone"
-
-  defp row_title(%{kind: :tiding, body: body}), do: truncate(body, 60)
-  defp row_title(%{title: title}) when is_binary(title) and title != "", do: title
-  defp row_title(%{kind: :audio}), do: "Untitled recording"
-  defp row_title(%{kind: :image_set}), do: "Untitled post"
-
-  defp row_meta(%{kind: :audio, duration_ms: ms}) when is_integer(ms),
-    do: "Listen: #{format_duration(ms)}"
-
-  defp row_meta(%{kind: :image_set, media: media}) when is_list(media) do
-    count = length(media)
-    "#{count} #{if count == 1, do: "Image", else: "Images"}"
-  end
-
-  defp row_meta(_), do: nil
-
-  defp truncate(text, max) when byte_size(text) <= max, do: text
-  defp truncate(text, max), do: String.slice(text, 0, max) <> "…"
-
-  @doc """
-  A feed entry: author and time, the post itself, then reactions. Multi-image
-  posts advance on their own and audio plays while on screen (see the
-  `.AutoplayCarousel` and `.AutoplayAudio` colocated hooks below).
-  """
-  attr :post, :any, required: true
-  attr :navigate, :any, required: true
-  attr :reactions, :map, required: true
-  attr :comment_count, :integer, default: 0
-
-  def feed_card(assigns) do
-    ~H"""
-    <article class="py-6 space-y-4">
-      <.link navigate={@navigate} class="flex items-center gap-3 group">
+    <div class={["flex items-center gap-3 min-w-0", @class]}>
+      <.link navigate={~p"/profile/#{@post.user_id}"} tabindex="-1" aria-hidden="true">
         <.avatar
           avatar_url={@post.user.profile.avatar_url}
           display_name={@post.user.profile.display_name}
           size="size-10"
         />
-        <span class="flex-1 min-w-0">
-          <span class="row-title block truncate group-hover:text-red">
-            {@post.user.profile.display_name}
-          </span>
-          <span class="meta">{kind_label(@post.kind)}, {time_ago(@post.inserted_at)}</span>
-        </span>
       </.link>
-
-      <.link
-        :if={@post.kind == :tiding}
-        navigate={@navigate}
-        class="block font-serif text-xl leading-relaxed whitespace-pre-line line-clamp-6 break-words"
-        phx-no-format
-      >{@post.body}</.link>
-
-      <div :if={@post.kind == :image_set} class="space-y-3">
-        <div
-          :if={length(@post.media) > 1}
-          id={"carousel-#{@post.id}"}
-          phx-hook=".AutoplayCarousel"
-          phx-update="ignore"
-          class="relative rounded-lg overflow-hidden bg-sunken select-none"
-        >
-          <.link navigate={@navigate} class="relative block aspect-square sm:aspect-video w-full">
-            <img
-              :for={{m, idx} <- Enum.with_index(@post.media)}
-              src={m.url}
-              class={[
-                "carousel-slide absolute inset-0 w-full h-full object-cover transition-opacity duration-500",
-                if(idx == 0, do: "opacity-100 z-10", else: "opacity-0")
-              ]}
-            />
-          </.link>
-          <button
-            type="button"
-            class="carousel-prev absolute inset-y-0 left-0 w-1/3 z-20 cursor-w-resize"
-            aria-label="Previous image"
-          />
-          <button
-            type="button"
-            class="carousel-next absolute inset-y-0 right-0 w-1/3 z-20 cursor-e-resize"
-            aria-label="Next image"
-          />
-          <span class="carousel-counter absolute top-2.5 right-2.5 z-20 text-xs font-semibold px-2 py-0.5 rounded bg-black/70 text-white pointer-events-none">
-            1/{length(@post.media)}
-          </span>
-          <div class="absolute bottom-2.5 inset-x-0 z-20 flex items-center justify-center gap-1.5 pointer-events-none">
-            <span
-              :for={{_m, idx} <- Enum.with_index(@post.media)}
-              class={[
-                "carousel-dot size-1.5 rounded-full",
-                if(idx == 0, do: "bg-white", else: "bg-white/40")
-              ]}
-            />
-          </div>
-        </div>
-
+      <p class="min-w-0 leading-tight">
         <.link
-          :if={length(@post.media) == 1}
-          navigate={@navigate}
-          class="block rounded-lg overflow-hidden bg-sunken"
+          navigate={~p"/profile/#{@post.user_id}"}
+          class="row-title block truncate hover:text-red"
         >
-          <img src={hd(@post.media).url} class="aspect-video w-full object-cover" />
+          {@post.user.profile.display_name}
         </.link>
-
-        <.link :if={@post.title not in [nil, ""]} navigate={@navigate} class="block">
-          {@post.title}
+        <.link navigate={~p"/posts/#{@post.id}"} class="meta hover:text-ink">
+          {kind_label(@post)}<.time at={@post.inserted_at} />
         </.link>
-      </div>
-
-      <div
-        :if={@post.kind == :audio}
-        id={"audio-card-#{@post.id}"}
-        phx-hook=".AutoplayAudio"
-        phx-update="ignore"
-        data-src={audio_url(@post)}
-        data-duration-ms={@post.duration_ms}
-        class="well flex items-center gap-3.5"
-      >
-        <button
-          type="button"
-          class="audio-toggle btn btn-primary btn-icon rounded-full shrink-0"
-          aria-label="Play or pause"
-        >
-          <.icon name="hero-play-solid" class="audio-icon-play size-4" />
-          <.icon name="hero-pause-solid" class="audio-icon-pause size-4 hidden" />
-        </button>
-        <.link navigate={@navigate} class="flex-1 min-w-0">
-          <span class="row-title block truncate">
-            {if @post.title not in [nil, ""], do: @post.title, else: "Untitled recording"}
-          </span>
-          <span class="flex items-center gap-3 mt-1.5">
-            <span class="audio-progress relative h-1 rounded-full bg-rule-strong overflow-hidden flex-1">
-              <span class="audio-fill absolute inset-y-0 left-0 bg-red" style="width: 0%" />
-            </span>
-            <span class="audio-time meta shrink-0 tabular-nums">
-              {format_duration(@post.duration_ms)}
-            </span>
-          </span>
-        </.link>
-      </div>
-
-      <div class="flex items-center gap-1 -ml-3">
-        <button
-          type="button"
-          phx-click="toggle_reaction"
-          phx-value-kind="heart"
-          phx-value-post_id={@post.id}
-          class="react"
-          aria-pressed={to_string(@reactions.hearted?)}
-          aria-label="Heart"
-        >
-          <.icon name={if @reactions.hearted?, do: "hero-heart-solid", else: "hero-heart"} />
-          <span>{@reactions.heart_count}</span>
-        </button>
-        <button
-          type="button"
-          phx-click="toggle_reaction"
-          phx-value-kind="torch"
-          phx-value-post_id={@post.id}
-          class="react"
-          aria-pressed={to_string(@reactions.torched?)}
-          aria-label="Torch"
-        >
-          <.icon name={if @reactions.torched?, do: "hero-fire-solid", else: "hero-fire"} />
-          <span>{@reactions.torch_count}</span>
-        </button>
-        <.comment_button post_id={@post.id} count={@comment_count} />
-      </div>
-    </article>
-
-    <script :type={Phoenix.LiveView.ColocatedHook} name=".AutoplayCarousel">
-      export default {
-        mounted() {
-          this.index = 0;
-          this.slides = Array.from(this.el.querySelectorAll(".carousel-slide"));
-          this.dots = Array.from(this.el.querySelectorAll(".carousel-dot"));
-          this.counter = this.el.querySelector(".carousel-counter");
-          this.count = this.slides.length;
-          this.timer = null;
-
-          const show = (idx) => {
-            this.index = ((idx % this.count) + this.count) % this.count;
-            this.slides.forEach((slide, i) => {
-              slide.classList.toggle("opacity-100", i === this.index);
-              slide.classList.toggle("z-10", i === this.index);
-              slide.classList.toggle("opacity-0", i !== this.index);
-            });
-            this.dots.forEach((dot, i) => {
-              dot.classList.toggle("bg-white", i === this.index);
-              dot.classList.toggle("bg-white/40", i !== this.index);
-            });
-            if (this.counter) this.counter.textContent = `${this.index + 1}/${this.count}`;
-          };
-
-          const next = () => show(this.index + 1);
-          const prev = () => show(this.index - 1);
-
-          const startAutoplay = () => {
-            if (this.timer || this.count <= 1) return;
-            this.timer = setInterval(next, 3000);
-          };
-          const stopAutoplay = () => {
-            clearInterval(this.timer);
-            this.timer = null;
-          };
-          this.stopAutoplay = stopAutoplay;
-
-          this.el.querySelector(".carousel-prev")?.addEventListener("click", e => {
-            e.preventDefault();
-            e.stopPropagation();
-            prev();
-          });
-          this.el.querySelector(".carousel-next")?.addEventListener("click", e => {
-            e.preventDefault();
-            e.stopPropagation();
-            next();
-          });
-
-          this.observer = new IntersectionObserver(entries => {
-            entries.forEach(entry => {
-              if (entry.isIntersecting && entry.intersectionRatio >= 0.6) startAutoplay();
-              else stopAutoplay();
-            });
-          }, { threshold: [0, 0.6, 1] });
-          this.observer.observe(this.el);
-        },
-        destroyed() {
-          this.observer?.disconnect();
-          this.stopAutoplay?.();
-        }
-      };
-    </script>
-
-    <script :type={Phoenix.LiveView.ColocatedHook} name=".AutoplayAudio">
-      export default {
-        mounted() {
-          const src = this.el.dataset.src;
-          if (!src) return;
-
-          this.audio = new Audio(src);
-          this.userPaused = false;
-
-          const totalMs = parseInt(this.el.dataset.durationMs || "0", 10);
-          const playIcon = this.el.querySelector(".audio-icon-play");
-          const pauseIcon = this.el.querySelector(".audio-icon-pause");
-          const fill = this.el.querySelector(".audio-fill");
-          const time = this.el.querySelector(".audio-time");
-          const toggle = this.el.querySelector(".audio-toggle");
-
-          const format = seconds => {
-            const total = Math.max(0, Math.round(seconds));
-            return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-          };
-
-          const showPlaying = playing => {
-            playIcon?.classList.toggle("hidden", playing);
-            pauseIcon?.classList.toggle("hidden", !playing);
-          };
-
-          this.audio.addEventListener("play", () => {
-            showPlaying(true);
-            window.dispatchEvent(new CustomEvent("khenes:audio-play", { detail: { id: this.el.id } }));
-          });
-          this.audio.addEventListener("pause", () => showPlaying(false));
-          this.audio.addEventListener("ended", () => {
-            showPlaying(false);
-            this.userPaused = true;
-          });
-          this.audio.addEventListener("timeupdate", () => {
-            if (this.audio.duration && fill) {
-              fill.style.width = `${(this.audio.currentTime / this.audio.duration) * 100}%`;
-            }
-            if (time) {
-              time.textContent = totalMs
-                ? `${format(this.audio.currentTime)} / ${format(totalMs / 1000)}`
-                : format(this.audio.currentTime);
-            }
-          });
-
-          this.onOtherPlay = e => {
-            if (e.detail.id !== this.el.id) this.audio.pause();
-          };
-          window.addEventListener("khenes:audio-play", this.onOtherPlay);
-
-          toggle?.addEventListener("click", e => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (this.audio.paused) {
-              this.userPaused = false;
-              this.audio.play().catch(() => {});
-            } else {
-              this.userPaused = true;
-              this.audio.pause();
-            }
-          });
-
-          this.observer = new IntersectionObserver(entries => {
-            entries.forEach(entry => {
-              if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
-                if (!this.userPaused) this.audio.play().catch(() => {});
-              } else {
-                this.audio.pause();
-              }
-            });
-          }, { threshold: [0, 0.6, 1] });
-          this.observer.observe(this.el);
-        },
-        destroyed() {
-          this.observer?.disconnect();
-          if (this.onOtherPlay) window.removeEventListener("khenes:audio-play", this.onOtherPlay);
-          this.audio?.pause();
-        }
-      };
-    </script>
+      </p>
+    </div>
     """
   end
 
-  defp kind_label(:audio), do: "Audio"
-  defp kind_label(:image_set), do: "Photos"
-  defp kind_label(:tiding), do: "Tiding"
-  defp kind_label(_), do: "Post"
+  defp kind_label(%{kind: :audio, gathering_id: id}) when id != nil, do: "Recorded live, "
+  defp kind_label(%{kind: :audio}), do: "Recording, "
+  defp kind_label(_post), do: ""
 
-  defp audio_url(%{media: media}) do
-    Enum.find_value(media, fn m -> m.kind == :audio && m.url end)
+  @doc "What people wrote, with its line breaks, and links that can be followed."
+  attr :text, :string, required: true
+  attr :class, :any, default: nil
+
+  def words(assigns) do
+    ~H"""
+    <p class={["whitespace-pre-line break-words", @class]} phx-no-format>{linked(@text)}</p>
+    """
   end
 
-  @doc "A round shortcut to one post, for the strip on a profile."
+  # A full stop or bracket after an address belongs to the sentence.
+  @address ~r{https?://[^\s<>"]*[^\s<>".,;:!?'\)\]]}
+
+  defp linked(text) do
+    @address
+    |> Regex.split(text, include_captures: true)
+    |> Enum.with_index()
+    |> Enum.map(fn
+      {url, at} when rem(at, 2) == 1 ->
+        {:safe, url} = Phoenix.HTML.html_escape(url)
+
+        ~s(<a href="#{url}" target="_blank" rel="noopener nofollow ugc" class="link">#{url}</a>)
+
+      {words, _at} ->
+        {:safe, words} = Phoenix.HTML.html_escape(words)
+        words
+    end)
+    |> Phoenix.HTML.raw()
+  end
+
+  @doc """
+  One photo, or several to swipe through. Double-tapping hearts the post. The
+  frame has its height before the pictures arrive, so nothing jumps.
+  """
   attr :post, :any, required: true
-  attr :navigate, :any, required: true
 
-  def post_circle(assigns) do
+  def photos(assigns) do
+    assigns = assign(assigns, :count, length(assigns.post.media))
+
     ~H"""
-    <.link
-      navigate={@navigate}
-      title={row_title(@post)}
-      aria-label={row_title(@post)}
-      class="flex items-center justify-center size-12 rounded-full border border-rule-strong bg-surface text-ink-2 shrink-0 hover:border-red hover:text-red"
+    <div
+      data-carousel={@count > 1}
+      class="relative rounded-lg overflow-hidden bg-sunken select-none"
+      role={@count > 1 && "group"}
+      aria-label={@count > 1 && "#{@count} photos"}
     >
-      <.icon name={row_icon(@post.kind)} class="size-5" />
-    </.link>
-    """
-  end
-
-  @doc "The leading '+' circle in that same strip: starts a new post."
-  attr :rest, :global
-
-  def new_post_circle(assigns) do
-    ~H"""
-    <button
-      type="button"
-      aria-label="New tiding"
-      class="flex items-center justify-center size-12 rounded-full bg-red text-on-red shrink-0 cursor-pointer"
-      {@rest}
-    >
-      <.icon name="hero-plus" class="size-5" />
-    </button>
-    """
-  end
-
-  @doc """
-  The comment button + count on a feed card / post detail. Fires
-  `open_comments` on the server and shows the shared `#comment-modal` on the
-  client in the same click, so the modal opens without a round-trip.
-  """
-  attr :post_id, :any, required: true
-  attr :count, :integer, required: true
-
-  def comment_button(assigns) do
-    ~H"""
-    <button
-      type="button"
-      id={"comment-button-#{@post_id}"}
-      phx-click={JS.push("open_comments", value: %{post_id: @post_id}) |> show_modal("comment-modal")}
-      class="react"
-      aria-label="Comments"
-    >
-      <.icon name="hero-chat-bubble-left" />
-      <span>{@count}</span>
-    </button>
-    """
-  end
-
-  @doc """
-  The single shared comment modal, driven by whichever post the viewer most
-  recently opened. `#comment-modal` is a stable DOM id so the show/hide JS
-  commands can always find it.
-  """
-  attr :post_id, :any, default: nil
-  attr :comments, :list, default: []
-  attr :current_scope, :any, default: nil
-
-  def comment_modal(assigns) do
-    ~H"""
-    <.modal id="comment-modal" on_cancel={JS.push("close_comments")}>
-      <div class="flex flex-col max-h-[75vh] sm:max-h-[70vh]">
-        <h3 class="heading pb-3 pr-8">Comments</h3>
-
-        <div id="comment-list" class="flex-1 overflow-y-auto">
-          <div :if={@comments != []} class="rows">
-            <div :for={comment <- @comments} class="flex items-start gap-3 py-3">
-              <.avatar
-                avatar_url={comment.user.profile.avatar_url}
-                display_name={comment.user.profile.display_name}
-                size="size-8"
-              />
-              <div class="flex-1 min-w-0">
-                <p class="flex items-baseline gap-2">
-                  <span class="text-sm font-semibold truncate">
-                    {comment.user.profile.display_name}
-                  </span>
-                  <span class="meta shrink-0">{time_ago(comment.inserted_at)}</span>
-                </p>
-                <p class="text-sm leading-relaxed whitespace-pre-line break-words">{comment.body}</p>
-              </div>
-            </div>
-          </div>
-
-          <p :if={@comments == []} class="meta border-t border-rule py-8">
-            No comments yet. Be the first to say something.
-          </p>
-        </div>
-
-        <form
-          :if={@current_scope}
-          id="comment-form"
-          phx-submit="add_comment"
-          phx-hook=".CommentForm"
-          class="flex items-center gap-2 pt-4"
-        >
-          <input type="hidden" name="post_id" value={@post_id} />
-          <input
-            type="text"
-            name="body"
-            placeholder="Write a comment"
-            aria-label="Write a comment"
-            autocomplete="off"
-            maxlength="2000"
-            required
-            class="field flex-1 min-w-0"
-          />
-          <button type="submit" class="btn btn-primary">Post</button>
-        </form>
-
-        <.link :if={!@current_scope} navigate={~p"/users/log-in"} class="link pt-4 text-sm">
-          Log in to join the conversation
-        </.link>
+      <div data-slides data-double-tap={"#heart-#{@post.id}"} class="aspect-[4/3]">
+        <img
+          :for={{photo, n} <- Enum.with_index(@post.media, 1)}
+          src={photo.url}
+          alt={alt(@post, n, @count)}
+          loading="lazy"
+          draggable="false"
+          class="size-full object-cover"
+        />
       </div>
 
-      <script :type={Phoenix.LiveView.ColocatedHook} name=".CommentForm">
-        export default {
-          mounted() {
-            this.handleEvent("reset-comment-form", () => this.el.reset());
-          }
-        };
-      </script>
-    </.modal>
+      <%= if @count > 1 do %>
+        <span
+          data-counter
+          class="absolute top-3 right-3 px-2 py-0.5 rounded bg-black/70 text-white text-xs font-semibold tabular-nums"
+        >1/{@count}</span>
+        <button
+          :for={{by, side, icon, name} <- turns()}
+          type="button"
+          data-turn={by}
+          aria-label={name}
+          class={[
+            "absolute top-1/2 -mt-4.5 size-9 rounded-full bg-black/70 text-white cursor-pointer hidden sm:flex items-center justify-center",
+            side
+          ]}
+        >
+          <.icon name={icon} class="size-5" />
+        </button>
+        <div class="absolute bottom-3 inset-x-0 flex justify-center gap-1.5" aria-hidden="true">
+          <span :for={n <- 1..@count} data-dot data-on={n == 1}></span>
+        </div>
+      <% end %>
+    </div>
     """
   end
+
+  defp turns do
+    [
+      {-1, "left-3", "hero-chevron-left", "Previous photo"},
+      {1, "right-3", "hero-chevron-right", "Next photo"}
+    ]
+  end
+
+  @doc "Says what a photo is to someone who cannot see it, as far as we know."
+  def alt(post, n, count) do
+    which = if count > 1, do: "Photo #{n} of #{count}", else: "Photo"
+    if post.title in [nil, ""], do: which, else: "#{which}: #{post.title}"
+  end
+
+  attr :post, :any, required: true
+  attr :listeners, :integer, required: true
+
+  defp recording(assigns) do
+    ~H"""
+    <.playable
+      of={@post}
+      id={"track-#{@post.id}"}
+      data-autoplay
+      class="panel flex items-center gap-4"
+    >
+      <.play_button title={title(@post)} />
+      <div class="flex-1 min-w-0">
+        <.link navigate={~p"/posts/#{@post.id}"} class="row-title block truncate hover:text-red">
+          {title(@post)}
+        </.link>
+        <.scrubber post={@post} id={"wave-#{@post.id}"} class="mt-1.5 h-9" />
+        <p class="meta mt-1.5 flex justify-between gap-4 tabular-nums">
+          <span data-time data-idle={heard_by(@listeners)}>{heard_by(@listeners)}</span>
+          <span>{format_duration(@post.duration_ms)}</span>
+        </p>
+      </div>
+    </.playable>
+    """
+  end
+
+  @doc "The shape of a recording to move along, or a plain line when it has none."
+  attr :post, :any, required: true
+  attr :id, :string, required: true
+  attr :class, :any, default: "h-9"
+
+  def scrubber(assigns) do
+    ~H"""
+    <.waveform
+      :if={@post.waveform}
+      id={@id}
+      bars={@post.waveform}
+      duration_ms={@post.duration_ms}
+      class={@class}
+    />
+    <.progress_line :if={!@post.waveform} duration_ms={@post.duration_ms} />
+    """
+  end
+
+  @doc "How many people listened, or nothing at all while nobody has."
+  def heard_by(0), do: ""
+  def heard_by(n), do: "#{n} #{plural(n, "person", "people")} listened"
+
+  @doc "A recording on one line, to pick what to hear."
+  attr :post, :any, required: true
+  attr :id, :string, required: true
+  attr :by?, :boolean, default: true, doc: "say whose it is"
+  attr :at_ms, :integer, default: 0, doc: "where they stopped last time"
+  slot :inner_block, doc: "what else can be done with it"
+
+  def recording_row(assigns) do
+    ~H"""
+    <.playable
+      of={@post}
+      id={@id}
+      class="row"
+      {started(@post, @at_ms)}
+    >
+      <.play_button title={title(@post)} size={:sm} />
+      <div class="flex-1 min-w-0">
+        <.link navigate={~p"/posts/#{@post.id}"} class="row-title block truncate hover:text-red">
+          {title(@post)}
+        </.link>
+        <p class="meta flex gap-3 tabular-nums">
+          <span :if={@by?} class="truncate">{@post.user.profile.display_name}</span>
+          <span data-time data-idle={length_left(@post, @at_ms)} class="shrink-0">{length_left(
+            @post,
+            @at_ms
+          )}</span>
+        </p>
+        <div :if={@at_ms > 0} class="mt-2 h-0.5 bg-rule-strong" aria-hidden="true">
+          <div class="h-full bg-red origin-left" style="transform: scaleX(var(--at, 0))"></div>
+        </div>
+      </div>
+      {render_slot(@inner_block)}
+    </.playable>
+    """
+  end
+
+  # Shown until it is played, and again once something else is (player/page.js).
+  defp started(%{duration_ms: ms}, at) when at > 0 and is_integer(ms) and ms > 0 do
+    from = Float.round(min(at / ms, 1.0), 4)
+    ["data-from": from, style: "--at: #{from}"]
+  end
+
+  defp started(_post, _at), do: []
+
+  defp length_left(%{duration_ms: ms}, at) when at > 0 and is_integer(ms),
+    do: "#{format_duration(max(ms - at, 0))} left"
+
+  defp length_left(%{duration_ms: ms}, _at), do: format_duration(ms)
+
+  @doc "A post in a few words, for a page title or a shared link."
+  def headline(%{kind: :audio} = post), do: title(post)
+  def headline(%{title: title}) when title not in [nil, ""], do: shorten(title)
+  def headline(%{kind: :tiding, body: body}), do: shorten(body)
+
+  def headline(%{kind: :image_set, media: media}) do
+    count = length(media)
+    if count == 1, do: "A photo", else: "#{count} #{plural(count, "photo")}"
+  end
+
+  defp shorten(text) do
+    text = text |> String.split() |> Enum.join(" ")
+    if String.length(text) > 70, do: String.trim(String.slice(text, 0, 68)) <> "…", else: text
+  end
+
+  defp short?(body), do: String.length(body) <= 140 and length(String.split(body, "\n")) <= 3
+  defp long?(body), do: String.length(body) > @long or length(String.split(body, "\n")) > 8
 end

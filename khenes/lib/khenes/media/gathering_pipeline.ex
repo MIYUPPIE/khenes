@@ -89,6 +89,29 @@ defmodule Khenes.Media.GatheringPipeline do
   end
 
   @doc """
+  Ends a Gathering that is marked live with no pipeline behind it: the server
+  went down while it was on the air. It cannot be picked up again, because a
+  second pipeline would number its segments from the start over the first one's.
+  What was heard until then becomes the recording, as with any other ending.
+
+  Says whether that was the case. One that has a pipeline is left alone.
+  """
+  @spec end_if_abandoned(map()) :: boolean()
+  def end_if_abandoned(%{id: id, status: :live}) do
+    if running?(id) do
+      false
+    else
+      end_gathering_once(id, Khenes.Gatherings.last_heard(id))
+      true
+    end
+  end
+
+  def end_if_abandoned(_gathering), do: false
+
+  defp running?(gathering_id),
+    do: Registry.lookup(Khenes.Media.GatheringRegistry, gathering_id) != []
+
+  @doc """
   The host was last heard at `at`, however long it took to be sure they were
   gone. A Gathering lasts as long as its host was on the air.
   """
@@ -232,8 +255,7 @@ defmodule Khenes.Media.GatheringPipeline do
   # happen at once (an encoder that disconnects while its host presses End).
   # Only the first counts; a second archive job would publish the replay twice.
   defp end_gathering_once(gathering_id, at \\ nil) do
-    if Khenes.Gatherings.get!(gathering_id).status != :ended do
-      Khenes.Gatherings.mark_ended!(gathering_id, at || DateTime.utc_now(:second))
+    if Khenes.Gatherings.mark_ended!(gathering_id, at || DateTime.utc_now(:second)) == :ok do
       Khenes.Recordings.finish_all(gathering_id)
 
       Phoenix.PubSub.broadcast(

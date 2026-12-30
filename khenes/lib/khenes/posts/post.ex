@@ -22,7 +22,7 @@ defmodule Khenes.Posts.Post do
     field :duration_ms, :integer
     field :waveform, {:array, :integer}
 
-    timestamps(type: :utc_datetime)
+    timestamps(type: :utc_datetime_usec)
   end
 
   def changeset(post, attrs) do

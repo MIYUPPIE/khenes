@@ -99,7 +99,14 @@ speak = fn name, voice, lines ->
   out = Path.join(tmp, "#{name}.m4a")
   ffmpeg.(~w(-f concat -safe 0 -i #{list} -c:a aac -b:a 64k #{out}))
   {:ok, url} = AudioStorage.put(out, "demo/#{name}.m4a", "audio/mp4")
-  %{path: out, url: url, ms: Khenes.Media.ffprobe_duration_ms(out), segments: Enum.reverse(segments)}
+  {:ok, bars} = Khenes.Media.Waveform.bars(out)
+
+  %{
+    url: url,
+    bars: bars,
+    ms: Khenes.Media.ffprobe_duration_ms(out),
+    segments: Enum.reverse(segments)
+  }
 end
 
 river =
@@ -171,7 +178,7 @@ recording = fn who, minutes, title, audio ->
   {:ok, post} =
     Posts.create_audio_post(
       who.id,
-      %{"title" => title, "duration_ms" => audio.ms},
+      %{"title" => title, "duration_ms" => audio.ms, "waveform" => audio.bars},
       %{url: audio.url, byte_size: 1}
     )
 

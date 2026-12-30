@@ -13,6 +13,34 @@ defmodule KhenesWeb.RoomComponents do
   import KhenesWeb.CoreComponents, only: [icon: 1]
   import KhenesWeb.KhenesComponents, only: [avatar: 1, format_duration: 1, plural: 2, plural: 3]
 
+  @doc "A live room in a list, from `KhenesWeb.OnAir`: the whole line is the door."
+  attr :room, :map, required: true
+
+  def room_row(assigns) do
+    assigns = assign(assigns, gathering: assigns.room.gathering, count: assigns.room.count)
+
+    ~H"""
+    <.link id={"room-#{@gathering.id}"} navigate={~p"/gatherings/#{@gathering.id}"} class="row">
+      <.avatar
+        avatar_url={@gathering.user.profile.avatar_url}
+        display_name={@gathering.user.profile.display_name}
+        size="size-12"
+      />
+      <span class="flex-1 min-w-0">
+        <span class="row-title block truncate">{@gathering.title}</span>
+        <span class="meta flex items-center gap-3">
+          <span class="live">Live</span>
+          <span class="truncate">{@gathering.user.profile.display_name}</span>
+          <span :if={@count > 0} class="shrink-0 tabular-nums">
+            <span data-count>{@count}</span> listening
+          </span>
+        </span>
+      </span>
+      <span class="btn btn-sm shrink-0">Join</span>
+    </.link>
+    """
+  end
+
   @doc "The people in a room: a few faces. How many there are is said in words next to it."
   attr :people, :list, required: true, doc: "see `Khenes.Rooms`"
   attr :most, :integer, default: 6
