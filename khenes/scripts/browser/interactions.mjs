@@ -193,6 +193,39 @@ try {
   // and enotconn is the server noticing. LiveView notes the upload that was cut
   // off as well; that it was sent again is checked above.
   const cut = /404|no connection|enotconn|Failed to push file progress/
+  step("A Gathering is planned, looked forward to, and called off")
+  await desk.goto(`${base}/gatherings/new`)
+  // The studio of an earlier run.
+  if (await desk.eval(`!!document.querySelector("#studio #discard")`)) await desk.click("#discard")
+  await desk.goto(`${base}/gatherings/new?when=later`)
+  const title = `Planned by a robot at ${Date.now()}`
+  await desk.type("#gathering_title", title)
+  await desk.eval(`(() => {
+    const field = document.querySelector("#gathering_local_time")
+    const at = new Date(Date.now() + 2 * 86_400_000)
+    at.setHours(19, 30, 0, 0)
+    const two = n => String(n).padStart(2, "0")
+    field.value = \`\${at.getFullYear()}-\${two(at.getMonth() + 1)}-\${two(at.getDate())}T19:30\`
+    field.dispatchEvent(new Event("input", {bubbles: true}))
+  })()`)
+  await desk.until(`document.querySelector("#preview .heading").innerText === ${JSON.stringify(title)}`, "the preview")
+  await phone.goto(`${base}/gatherings`)
+  await desk.click("#new-gathering [type=submit]")
+  await desk.until(`!!document.querySelector("#plan #open-studio")`, "the plan's own page")
+  check(/7:30\sPM|19:30/.test(await desk.text("#room-status")), "it is planned for half past seven on the host's clock")
+  await phone.until(`document.querySelector("#coming-up")?.innerText.includes(${JSON.stringify(title)})`, "it to be listed")
+  await phone.until(`document.querySelector("#toasts").innerText.includes("is going live")`, "the news")
+  check(true, "someone who clings to the host is told, and sees it listed without reloading")
+  const planned = await desk.eval("location.pathname.split('/').pop()")
+  await phone.click(`#remind-${planned}`)
+  await desk.until(`document.querySelector("#going")?.innerText.includes("1")`, "the host to see them coming")
+  check(true, "they want to be reminded, and the host sees one more going")
+  await desk.click("#ask-call-off")
+  await desk.click("#call-off-all")
+  await desk.until(`document.querySelector("#room-status").innerText.includes("Called off")`, "it to be off")
+  await phone.until(`!document.querySelector("#plan-${planned}")`, "it to leave the list")
+  check(true, "called off, and gone from the list")
+
   const errors = [...desk.errors, ...phone.errors].filter(e => !cut.test(e))
   check(errors.length === 0, `no console errors ${errors.map(e => e.slice(0, 400)).join("\n")}`)
   console.log("all of it works")
