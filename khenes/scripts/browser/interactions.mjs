@@ -190,8 +190,10 @@ try {
   check(true, "the tiding left both feeds")
 
   // The line was cut on purpose. In dev the server's own log shows up here too,
-  // and enotconn is the server noticing.
-  const errors = [...desk.errors, ...phone.errors].filter(e => !/404|no connection|enotconn/.test(e))
+  // and enotconn is the server noticing. LiveView notes the upload that was cut
+  // off as well; that it was sent again is checked above.
+  const cut = /404|no connection|enotconn|Failed to push file progress/
+  const errors = [...desk.errors, ...phone.errors].filter(e => !cut.test(e))
   check(errors.length === 0, `no console errors ${errors.map(e => e.slice(0, 400)).join("\n")}`)
   console.log("all of it works")
 } catch (error) {
