@@ -228,6 +228,7 @@ defmodule KhenesWeb.ProfileLiveTest do
   describe "pictures" do
     for {name, field} <- [avatar: :avatar_url, cover: :cover_url] do
       test "a new #{name} shows as soon as it is chosen", %{conn: conn, alice: alice} do
+        {:ok, _} = Posts.create_tiding(alice.id, %{"body" => "Good morning"})
         lv = open(conn, alice, alice)
 
         lv
@@ -238,7 +239,12 @@ defmodule KhenesWeb.ProfileLiveTest do
 
         url = Map.fetch!(Profiles.get_or_create!(alice), unquote(field))
         assert is_binary(url)
-        assert has_element?(lv, "main img[src='#{url}']")
+        assert has_element?(lv, "main [style*='#{url}']")
+
+        if unquote(name) == :avatar do
+          for place <- ["header", "#composer", "#posts"],
+              do: assert(has_element?(lv, "#{place} [style*='#{url}']"), place)
+        end
       end
     end
 
@@ -281,6 +287,22 @@ defmodule KhenesWeb.ProfileLiveTest do
       lv = open(conn, alice, alice)
       html = lv |> form("#edit-profile-form", profile: %{display_name: ""}) |> render_change()
       assert html =~ "can&#39;t be blank"
+    end
+
+    test "takes only what the form asks for, whatever is sent", c do
+      lv = open(c.conn, c.alice, c.alice)
+
+      render_hook(lv, "save_profile", %{
+        "profile" => %{
+          "display_name" => "Alice",
+          "avatar_url" => "https://elsewhere.example/track.gif",
+          "cover_url" => "https://elsewhere.example/track.gif",
+          "user_id" => c.bob.id
+        }
+      })
+
+      assert %{display_name: "Alice", avatar_url: nil, cover_url: nil} =
+               Profiles.get_or_create!(c.alice)
     end
 
     @tag :capture_log

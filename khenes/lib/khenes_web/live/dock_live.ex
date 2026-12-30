@@ -184,12 +184,12 @@ defmodule KhenesWeb.DockLive do
             data-dock="link"
             class="flex items-center gap-3 min-w-0 flex-1 md:flex-none md:w-60 group"
           >
-            <span class="avatar size-10 rounded-full overflow-hidden bg-sunken shrink-0 hidden sm:block">
-              <img data-dock="art" alt="" class="size-full object-cover" hidden />
+            <span class="avatar relative size-10 rounded-full overflow-hidden bg-sunken shrink-0 hidden sm:block">
               <span
                 data-dock="initial"
                 class="avatar-initial size-full flex items-center justify-center font-serif text-ink-2"
               ></span>
+              <img data-dock="art" alt="" class="absolute inset-0 size-full object-cover" hidden />
             </span>
             <span class="min-w-0">
               <span

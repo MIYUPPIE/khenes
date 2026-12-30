@@ -67,6 +67,16 @@ LLM-quality-dependent test suite.
 - **Is it working?** `mix khenes.engagement` prints how much people listen, come back
   and answer each other over the last week.
 
+## Moving to another computer
+
+Git has the code only. What people uploaded is in two folders that go with the
+database; without them its posts point to files that are not there:
+
+- `priv/static/uploads`: photos, profile pictures and covers
+- `priv/media_root_dev`: recordings
+
+In production both are in `MEDIA_ROOT`, unless they are in a bucket.
+
 ## Checks
 
 ```

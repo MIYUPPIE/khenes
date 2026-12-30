@@ -615,6 +615,19 @@
   .line-text { display: block; width: 100%; padding: 0.375rem 0; text-align: left; cursor: pointer; }
   .line-text[aria-current] { color: var(--red); }
 
+  /* A picture has nothing after it unless its file is missing. */
+  .photo { position: relative; }
+  .photo::after {
+    content: "This photo is missing";
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: var(--sunken);
+    color: var(--ink-2);
+    font-size: 0.875rem;
+  }
+
   /* photo sets: the browser does the swiping */
   [data-slides] { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
   [data-slides] > * { flex: 0 0 100%; scroll-snap-align: center; }

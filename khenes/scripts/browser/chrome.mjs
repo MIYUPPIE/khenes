@@ -16,6 +16,9 @@ export async function launch({flags = []} = {}) {
     "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
     `--user-data-dir=${profile}`, ...flags, "about:blank",
   ])
+  // A script that fails or is cut short must not leave its browser running.
+  process.on("exit", () => child.kill())
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(1))
   const endpoint = await new Promise((resolve, reject) => {
     child.stderr.on("data", d => {
       const m = /DevTools listening on (ws:\/\/\S+)/.exec(d)

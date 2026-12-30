@@ -100,8 +100,8 @@ export const Dock = {
       this.title.textContent = track.title
       this.link.href = track.href
       this.art.hidden = !track.art
-      this.initial.hidden = Boolean(track.art)
       this.initial.textContent = track.by.trim().charAt(0).toUpperCase()
+      this.art.onerror = () => (this.art.hidden = true)
       if (track.art) this.art.src = track.art
       this.bar.dataset.state = status
     }

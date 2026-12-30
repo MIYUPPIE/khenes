@@ -4,8 +4,9 @@ defmodule Khenes.Posts.Storage do
   under `key` and returns its public URL.
 
   Writes to R2/S3 when `:khenes, :uploads_bucket` is configured (prod);
-  otherwise falls back to `priv/static/uploads/<key>`, served by
-  `Plug.Static` — no cloud credentials needed for local dev.
+  otherwise to `<local_dir>/<key>`, which `KhenesWeb.Endpoint` serves under
+  `/uploads`. That is `priv/static/uploads` in development. In production it is
+  `MEDIA_ROOT/uploads`: inside the release it would be lost with every deploy.
   """
 
   require Logger
@@ -36,9 +37,8 @@ defmodule Khenes.Posts.Storage do
     end
   end
 
-  # Test env points this at a scratch dir (see config/test.exs) so test runs
-  # don't leave real files under priv/static/uploads.
-  defp local_dir do
+  @doc "Where photos are kept on this machine. Tests and production set their own."
+  def local_dir do
     Application.get_env(:khenes, :uploads_local_dir) ||
       Path.join([:code.priv_dir(:khenes), "static", "uploads"])
   end

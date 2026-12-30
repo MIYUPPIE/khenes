@@ -28,6 +28,14 @@ Local development, to copy your dev data and keep the original:
 
 # Upgrading Khenes itself
 
+**Before you rebuild, if photos are not in a bucket** (`R2_UPLOADS_BUCKET` is
+unset): versions up to 30 December 2026 kept them inside the container, and
+replacing it deletes them. With the old version still running, copy them to the
+volume, once:
+
+    docker compose exec app sh -c 'mkdir -p /app/media_root/uploads && \
+      cp -a /app/lib/*/priv/static/uploads/. /app/media_root/uploads/'
+
 Each time: rebuild, run `/app/bin/migrate`, restart. Then, once, after the
 version that brought the redesign (30 December 2026):
 

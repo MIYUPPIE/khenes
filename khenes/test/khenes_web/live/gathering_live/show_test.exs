@@ -74,10 +74,12 @@ defmodule KhenesWeb.GatheringLive.ShowTest do
 
       other = enter(guest, room)
       assert_receive {:listeners, %{count: 2}}, 1_000
+      told_everyone(room)
       assert has_element?(lv, "#crowd", ~r/2\s+listening/)
 
       GenServer.stop(other.pid)
       assert_receive {:listeners, %{count: 1}}, 1_000
+      told_everyone(room)
       assert has_element?(lv, "#crowd", ~r/1\s+listening/)
     end
 
@@ -85,6 +87,7 @@ defmodule KhenesWeb.GatheringLive.ShowTest do
       lv = enter(conn, room)
       _second = enter(conn, room)
       assert_receive {:listeners, %{count: 1}}, 1_000
+      told_everyone(room)
       assert has_element?(lv, "#crowd", ~r/1\s+listening/)
     end
 
@@ -128,12 +131,14 @@ defmodule KhenesWeb.GatheringLive.ShowTest do
 
       Rooms.host_away(room.id, true)
       assert_receive {:host_away, true}
+      told_everyone(room)
       assert has_element?(lv, "#host-away", "connection dropped")
       # Also for someone who arrives in the middle of it.
       assert conn |> enter(room) |> has_element?("#host-away")
 
       Rooms.host_away(room.id, false)
       assert_receive {:host_away, false}
+      told_everyone(room)
       refute has_element?(lv, "#host-away")
     end
   end
@@ -272,6 +277,7 @@ defmodule KhenesWeb.GatheringLive.ShowTest do
       lv |> form("#chat-form", %{"body" => "Amen!"}) |> render_submit()
       assert_receive {:chat_message, %{body: "Amen!"}}
       assert_push_event(lv, "reset", %{id: "chat-form"})
+      told_everyone(room)
       assert has_element?(lv, "#chat-messages [data-message]", "Amen!")
       assert has_element?(other, "#chat-messages [data-message]", "Amen!")
     end

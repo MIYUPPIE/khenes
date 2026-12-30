@@ -120,7 +120,7 @@ defmodule KhenesWeb.PostLive.Show do
                   src={photo.url}
                   alt={alt(@post, n, length(@post.media))}
                   loading={if n > 1, do: "lazy", else: "eager"}
-                  class="w-full rounded-lg bg-sunken"
+                  class="photo w-full min-h-40 object-contain rounded-lg bg-sunken"
                 />
               </div>
             <% :audio -> %>

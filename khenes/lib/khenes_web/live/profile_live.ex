@@ -57,7 +57,7 @@ defmodule KhenesWeb.ProfileLive do
       max_entries: 1,
       max_file_size: most,
       auto_upload: true,
-      progress: &picture/3
+      progress: &store_picture/3
     )
   end
 
@@ -96,16 +96,20 @@ defmodule KhenesWeb.ProfileLive do
         %{"profile" => params},
         %{assigns: %{mine?: true}} = socket
       ) do
-    form = socket.assigns.profile |> Profiles.change_profile(params) |> to_form(action: :validate)
+    form =
+      socket.assigns.profile
+      |> Profiles.change_profile(written(params))
+      |> to_form(action: :validate)
+
     {:noreply, assign(socket, :profile_form, form)}
   end
 
   def handle_event("save_profile", %{"profile" => params}, %{assigns: %{mine?: true}} = socket) do
-    case Profiles.update_profile(socket.assigns.profile, params) do
+    case Profiles.update_profile(socket.assigns.profile, written(params)) do
       {:ok, profile} ->
         {:noreply,
          socket
-         |> assign(profile: profile, page_title: profile.display_name)
+         |> put_profile(profile)
          |> assign(:profile_form, to_form(Profiles.change_profile(profile)))
          |> push_event("dialog", %{id: "edit-profile", open: false})}
 
@@ -114,10 +118,29 @@ defmodule KhenesWeb.ProfileLive do
     end
   end
 
-  # Choosing a picture starts its upload; picture/3 takes it from there.
+  # Choosing a picture starts its upload; store_picture/3 takes it from there.
   def handle_event("choose_picture", _params, socket), do: {:noreply, socket}
 
-  defp picture(name, %{done?: true} = entry, %{assigns: %{mine?: true}} = socket) do
+  # The new name or picture, everywhere this page shows it: the header and the box
+  # to write in know their owner as the one who is logged in, and so do the posts.
+  defp put_profile(%{assigns: %{current_scope: scope, user: user}} = socket, profile) do
+    user = %{user | profile: profile}
+
+    socket
+    |> assign(
+      profile: profile,
+      page_title: profile.display_name,
+      user: user,
+      current_scope: %{scope | user: user}
+    )
+    |> List.restart()
+  end
+
+  # What the form asks for. A browser can send anything, such as the address of a
+  # picture that was never uploaded, or another owner.
+  defp written(params), do: Map.take(params, ~w(display_name tagline bio))
+
+  defp store_picture(name, %{done?: true} = entry, %{assigns: %{mine?: true}} = socket) do
     stored =
       consume_uploaded_entry(socket, entry, fn %{path: path} ->
         with {:ok, processed, _size} <- ImageProcessor.process(path),
@@ -133,13 +156,13 @@ defmodule KhenesWeb.ProfileLive do
     with url when url != nil <- stored,
          {:ok, profile} <-
            Profiles.update_profile(socket.assigns.profile, %{"#{name}_url" => url}) do
-      {:noreply, assign(socket, :profile, profile)}
+      {:noreply, put_profile(socket, profile)}
     else
       _ -> {:noreply, put_flash(socket, :error, "That isn't a picture we can use. Try another.")}
     end
   end
 
-  defp picture(_name, _entry, socket), do: {:noreply, socket}
+  defp store_picture(_name, _entry, socket), do: {:noreply, socket}
 
   defp numbers({news, _id}, %{assigns: %{owner: owner}} = socket)
        when news in [:new_post, :post_deleted],
@@ -334,12 +357,13 @@ defmodule KhenesWeb.ProfileLive do
       :if={@profile.cover_url || @mine?}
       class="relative h-36 sm:h-52 rounded-lg overflow-hidden bg-sunken"
     >
-      <img
+      <div
         :if={@profile.cover_url}
-        src={@profile.cover_url}
-        alt=""
-        class="absolute inset-0 size-full object-cover"
-      />
+        id="cover"
+        class="absolute inset-0 bg-cover bg-center"
+        style={picture_style(@profile.cover_url)}
+      >
+      </div>
       <form :if={@mine?} id="cover-form" phx-change="choose_picture">
         <label class="btn btn-sm absolute right-3 bottom-3 bg-surface! has-focus-visible:outline-2 has-focus-visible:outline-red">
           <.icon name="hero-camera" />

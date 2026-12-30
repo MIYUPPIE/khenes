@@ -196,7 +196,7 @@ defmodule KhenesWeb.PostComponents do
           alt={alt(@post, n, @count)}
           loading="lazy"
           draggable="false"
-          class="size-full object-cover"
+          class="photo size-full object-cover"
         />
       </div>
 

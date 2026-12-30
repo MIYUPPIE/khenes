@@ -21,6 +21,11 @@ defmodule KhenesWeb.Endpoint do
   # doesn't interrupt an in-progress broadcast.
   socket "/socket", KhenesWeb.UserSocket, websocket: true, longpoll: false
 
+  # Photos people uploaded, when they are kept on this machine. Before the
+  # rest: in development they are inside priv/static, where only what we ship is
+  # let through.
+  plug Plug.Static, at: "/uploads", from: {Khenes.Posts.Storage, :local_dir, []}, gzip: false
+
   # Serve at "/" the static files from "priv/static" directory.
   #
   # When code reloading is disabled (e.g., in production),

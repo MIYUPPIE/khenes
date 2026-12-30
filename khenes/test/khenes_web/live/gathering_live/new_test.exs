@@ -244,11 +244,13 @@ defmodule KhenesWeb.GatheringLive.NewTest do
         live(log_in_user(build_conn(), user_fixture()), ~p"/gatherings/#{gathering.id}")
 
       assert_receive {:listeners, %{count: 1}}, 1_000
+      told_everyone(gathering)
       assert has_element?(lv, "#listener-count", ~r/1\s+listener$/)
       assert has_element?(lv, "#crowd", "1 listening")
 
       GenServer.stop(listener.pid)
       assert_receive {:listeners, %{count: 0}}, 1_000
+      told_everyone(gathering)
       assert has_element?(lv, "#listener-count", ~r/0\s+listeners/)
     end
   end
@@ -325,6 +327,7 @@ defmodule KhenesWeb.GatheringLive.NewTest do
       lv |> form("#chat-form", %{"body" => "Welcome everyone"}) |> render_submit()
       assert_receive {:chat_message, %{body: "Welcome everyone"}}
       assert_push_event(lv, "reset", %{id: "chat-form"})
+      told_everyone(gathering)
       assert has_element?(lv, "#chat-messages [data-message]", "Welcome everyone")
       assert has_element?(listener, "#chat-messages [data-message]", "Host")
     end
@@ -345,6 +348,7 @@ defmodule KhenesWeb.GatheringLive.NewTest do
 
       listener |> form("#chat-form", %{"body" => "Can you hear us?"}) |> render_submit()
       assert_receive {:chat_message, %{body: "Can you hear us?"}}
+      told_everyone(gathering)
       assert has_element?(lv, "#chat-messages [data-message]", "Can you hear us?")
 
       {:ok, reloaded, _html} = live(conn, ~p"/gatherings/new")
@@ -400,6 +404,7 @@ defmodule KhenesWeb.GatheringLive.NewTest do
 
       {:ok, _listener, _html} = live(build_conn(), ~p"/gatherings/#{gathering.id}")
       assert_receive {:listeners, %{count: 1}}, 1_000
+      told_everyone(gathering)
       assert has_element?(lv, "#end-room", "1 person is listening")
     end
 

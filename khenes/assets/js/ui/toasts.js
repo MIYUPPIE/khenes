@@ -31,6 +31,7 @@ export function toast({who, text, face, icon, href, action, onAction, stay = 500
     const img = make("img", "size-9 rounded-full object-cover shrink-0")
     img.src = face
     img.alt = ""
+    img.onerror = () => img.remove()
     el.append(img)
   } else {
     el.append(make("span", `${icon ?? "hero-check"} size-5 shrink-0 text-red`))

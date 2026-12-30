@@ -65,23 +65,43 @@ defmodule KhenesWeb.KhenesComponents do
     """
   end
 
-  @doc "Someone's picture, or the first letter of their name."
+  @doc """
+  Someone's picture over the first letter of their name, which is what shows
+  while there is no picture, or when its file is missing.
+  """
   attr :avatar_url, :string, default: nil
   attr :display_name, :string, required: true
   attr :size, :string, default: "size-16"
 
   def avatar(assigns) do
     ~H"""
-    <div class={["avatar rounded-full overflow-hidden shrink-0 bg-sunken", @size]}>
-      <img :if={@avatar_url} src={@avatar_url} alt={@display_name} class="size-full object-cover" />
-      <div
-        :if={!@avatar_url}
-        class="avatar-initial size-full flex items-center justify-center font-serif text-ink-2"
-      >
+    <div
+      role="img"
+      aria-label={@display_name}
+      class={["avatar relative rounded-full overflow-hidden shrink-0 bg-sunken", @size]}
+    >
+      <div class="avatar-initial size-full flex items-center justify-center font-serif text-ink-2">
         {initial(@display_name)}
+      </div>
+      <div
+        :if={@avatar_url}
+        class="absolute inset-0 bg-cover bg-center"
+        style={picture_style(@avatar_url)}
+      >
       </div>
     </div>
     """
+  end
+
+  @doc """
+  The style that fills an element with the picture at `url`. As a background, a
+  picture whose file is missing leaves what is under it to be seen, where an
+  `<img>` would draw the browser's broken-image mark.
+  """
+  def picture_style(url) do
+    # What would end the quotes it is put in.
+    safe = Regex.replace(~r/["\\\s]/, url, &URI.encode(&1, fn _ -> false end))
+    ~s|background-image: url("#{safe}")|
   end
 
   defp initial(name) when is_binary(name) do

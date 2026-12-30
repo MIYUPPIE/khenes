@@ -33,7 +33,10 @@ export PHX_HOST="${PHX_HOST:-localhost}"
 _build/prod/rel/khenes/bin/khenes eval '
 {:ok, img} = Image.new(4, 4, color: [200, 30, 30])
 {:ok, _bin} = Image.write(img, :memory, suffix: ".png")
-IO.puts("release boot config OK, libvips OK")
+# Photos must outlive the container, so they go on the media volume.
+root = Application.fetch_env!(:khenes, :media_root)
+true = String.starts_with?(Khenes.Posts.Storage.local_dir(), root <> "/")
+IO.puts("release boot config OK, libvips OK, uploads on the media volume")
 '
 
 

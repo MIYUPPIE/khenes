@@ -40,6 +40,9 @@ await Promise.all([390, 1280].flatMap(width => ["light", "dark"].map(async schem
     await page.eval("document.fonts.ready.then(() => true)")
     const over = await page.overflow()
     if (over > 0) problems.push(`${page.label}: scrolls sideways by ${over}px`)
+    for (const src of await page.eval(`[...document.images].filter(i => i.complete && i.currentSrc && !i.naturalWidth).map(i => i.currentSrc)`)) {
+      problems.push(`${page.label}: no picture at ${src}`)
+    }
     await page.picture(join(out, `${name}-${width}-${scheme}.png`))
     problems.push(...page.errors)
     await page.close()
@@ -47,5 +50,5 @@ await Promise.all([390, 1280].flatMap(width => ["light", "dark"].map(async schem
 })))
 
 await browser.close()
-console.log(problems.length ? [...new Set(problems)].join("\n") : `${screens.length * 4} pictures, no console errors, no sideways scrolling`)
+console.log(problems.length ? [...new Set(problems)].join("\n") : `${screens.length * 4} pictures, none of them with a broken image, no console errors, no sideways scrolling`)
 process.exit(problems.length ? 1 : 0)

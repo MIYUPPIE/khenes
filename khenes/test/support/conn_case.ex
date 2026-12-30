@@ -87,4 +87,10 @@ defmodule KhenesWeb.ConnCase do
     Phoenix.LiveViewTest.render(lv)
     lv
   end
+
+  @doc """
+  Waits until a live room has told every page its news. It tells them one after
+  the other, and this test may be the first to hear.
+  """
+  def told_everyone(gathering), do: Khenes.Rooms.snapshot(gathering.id)
 end

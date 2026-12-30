@@ -168,7 +168,12 @@ if config_env() == :prod do
   # blueprint targets, nginx/CDN reads straight from this same path — see
   # `KhenesWeb.Endpoint`, which deliberately does NOT mount a Plug.Static
   # for it here, unlike dev/test.
-  config :khenes, :media_root, System.get_env("MEDIA_ROOT", "/app/media_root")
+  media_root = System.get_env("MEDIA_ROOT", "/app/media_root")
+  config :khenes, :media_root, media_root
+
+  # Uploaded photos, when no bucket is configured. They belong on the same volume:
+  # anywhere inside the release they would be gone after the next deploy.
+  config :khenes, :uploads_local_dir, Path.join(media_root, "uploads")
 
   config :khenes, :rtmp_port, String.to_integer(System.get_env("RTMP_PORT", "1935"))
 
