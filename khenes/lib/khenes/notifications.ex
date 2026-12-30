@@ -18,7 +18,7 @@ defmodule Khenes.Notifications do
   import Ecto.Query
 
   alias Khenes.Notifications.Notification
-  alias Khenes.Repo
+  alias Khenes.{Push, Repo}
 
   @doc "Creates a notification for `recipient_id`, unless `actor_id` is the recipient themself."
   def notify(recipient_id, actor_id, type, opts \\ [])
@@ -50,11 +50,80 @@ defmodule Khenes.Notifications do
           {:notification_created, notification}
         )
 
+        push(notification)
         {:ok, notification}
 
       error ->
         error
     end
+  end
+
+  # What one person did to another also reaches their phone. News about
+  # Gatherings goes to many at once and is sent by whoever announces it.
+  defp push(%{type: :cling} = n),
+    do: push(n, "replies", "clings to you now", "/profile/#{n.actor_id}")
+
+  defp push(%{type: :comment} = n),
+    do: push(n, "replies", "commented on your post", "/posts/#{n.post_id}")
+
+  defp push(%{type: :reaction, reaction_kind: :torch} = n),
+    do: push(n, "reactions", "gave your post a torch", "/posts/#{n.post_id}")
+
+  defp push(%{type: :reaction} = n),
+    do: push(n, "reactions", "hearted your post", "/posts/#{n.post_id}")
+
+  defp push(_notification), do: :ok
+
+  defp push(notification, kind, words, path) do
+    %{display_name: name, avatar_url: face} = notification.actor.profile
+
+    Push.to_users([notification.recipient_id], kind, %{
+      "title" => name,
+      "body" => words,
+      "path" => path,
+      "tag" => path,
+      "icon" => face
+    })
+  end
+
+  @doc """
+  The same news for many people at once, about a Gathering: one query for a
+  thousand of them. Writes it down and returns the notifications; `announce/1`
+  then tells the pages. They are two steps so that the writing can be part of a
+  transaction, and nobody is told before it is really there.
+  """
+  def write_many(recipient_ids, actor_id, type, gathering_id) do
+    # The same for all of them, so it is looked up once.
+    about =
+      Repo.preload(
+        %Notification{actor_id: actor_id, gathering_id: gathering_id, type: type},
+        [:gathering, actor: :profile]
+      )
+
+    recipient_ids
+    |> List.delete(actor_id)
+    |> Enum.map(fn id ->
+      %{about | id: Ecto.UUID.generate(), recipient_id: id, inserted_at: DateTime.utc_now()}
+    end)
+    |> Enum.chunk_every(1000)
+    |> Enum.flat_map(fn some ->
+      fields = [:id, :recipient_id, :actor_id, :gathering_id, :type, :inserted_at]
+      Repo.insert_all(Notification, Enum.map(some, &Map.take(&1, fields)))
+      some
+    end)
+  end
+
+  @doc "Tells the pages of everyone in `write_many/4`'s answer."
+  def announce(notifications) do
+    for notification <- notifications do
+      Phoenix.PubSub.broadcast(
+        Khenes.PubSub,
+        "user:#{notification.recipient_id}:notifications",
+        {:notification_created, notification}
+      )
+    end
+
+    :ok
   end
 
   @doc """

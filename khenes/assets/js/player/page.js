@@ -37,6 +37,9 @@ function paint() {
     const mine = state.track && el.dataset.trackId === state.track.id
     const status = mine ? state.status : "idle"
     if (el.dataset.state !== status) el.dataset.state = status
+    // Why it is the tone that plays (engine.mjs).
+    if (mine && state.hold) el.dataset.hold = state.hold
+    else delete el.dataset.hold
     el.querySelector("[data-play]")?.setAttribute("aria-pressed", String(["playing", "loading"].includes(status)))
     if (mine) shown.push(el)
     else reset(el)

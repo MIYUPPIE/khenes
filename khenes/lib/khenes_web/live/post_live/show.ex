@@ -6,7 +6,7 @@ defmodule KhenesWeb.PostLive.Show do
 
   use KhenesWeb, :live_view
 
-  alias Khenes.{Posts, Social, Transcripts}
+  alias Khenes.{Plans, Posts, Social, Transcripts}
   alias KhenesWeb.PostLive.{Actions, Comments}
 
   @impl true
@@ -18,7 +18,8 @@ defmodule KhenesWeb.PostLive.Show do
     if connected?(socket), do: Phoenix.PubSub.subscribe(Khenes.PubSub, "post:#{post.id}")
 
     {:ok,
-     assign(socket,
+     socket
+     |> assign(
        page_title: headline(post),
        page_description: "By #{post.user.profile.display_name} on Khenes",
        page_image: picture(post),
@@ -29,8 +30,18 @@ defmodule KhenesWeb.PostLive.Show do
        engagement: Posts.engagement_for([post.id], user && user.id)[post.id],
        transcript: lines(post),
        more: if(post.kind == :audio, do: Posts.more_audio_from(post, 3), else: [])
-     )}
+     )
+     |> assign_going()}
   end
+
+  # Of the planned Gathering this post announces.
+  defp assign_going(
+         %{assigns: %{post: %{gathering_id: id, kind: :gathering}, user: user}} = socket
+       )
+       when id != nil,
+       do: assign(socket, :going, Plans.going([id], user && user.id)[id])
+
+  defp assign_going(socket), do: assign(socket, :going, nil)
 
   # What a link to it shows where it is shared.
   defp picture(%{kind: :image_set, media: [photo | _]}), do: photo.url
@@ -48,6 +59,14 @@ defmodule KhenesWeb.PostLive.Show do
   def handle_event("cling", %{"id" => id}, %{assigns: %{user: user}} = socket),
     do: {:noreply, assign(socket, :clinging?, Social.toggle_cling(user.id, id))}
 
+  def handle_event("remind", _params, %{assigns: %{user: nil}} = socket),
+    do: {:noreply, push_navigate(socket, to: ~p"/users/log-in")}
+
+  def handle_event("remind", %{"id" => id}, %{assigns: %{post: %{gathering_id: id}}} = socket) do
+    Plans.toggle_reminder(id, {:user, socket.assigns.user.id})
+    {:noreply, assign_going(socket)}
+  end
+
   def handle_event("delete_post", _params, %{assigns: %{mine?: true}} = socket) do
     Posts.delete_post(socket.assigns.user.id, socket.assigns.post.id)
     {:noreply, gone(socket, "Your post is deleted.")}
@@ -57,6 +76,13 @@ defmodule KhenesWeb.PostLive.Show do
   def handle_info({:post_engagement, id, counts}, socket) do
     send_update(Actions, id: "actions-#{id}", counts: counts)
     {:noreply, socket}
+  end
+
+  def handle_info({:post_changed, id}, socket) do
+    case Posts.get_post(id) do
+      nil -> {:noreply, socket}
+      post -> {:noreply, socket |> assign(:post, post) |> assign_going()}
+    end
   end
 
   def handle_info({:comment_added, comment}, socket) do
@@ -125,6 +151,16 @@ defmodule KhenesWeb.PostLive.Show do
               </div>
             <% :audio -> %>
               {recording(assigns)}
+            <% :gathering -> %>
+              <div :if={@post.gathering} class="mt-6">
+                <.announcement
+                  id="about"
+                  gathering={@post.gathering}
+                  host={@post.user}
+                  going={@going}
+                  viewer={@user}
+                />
+              </div>
           <% end %>
 
           <div class="mt-6 py-1.5 border-y border-rule">

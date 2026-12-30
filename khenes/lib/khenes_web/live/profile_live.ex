@@ -8,7 +8,7 @@ defmodule KhenesWeb.ProfileLive do
 
   alias Khenes.{Accounts, Gatherings, Posts, Profiles, Social}
   alias Khenes.Posts.{ImageProcessor, Storage}
-  alias KhenesWeb.OnAir
+  alias KhenesWeb.{ComingUp, OnAir}
   alias KhenesWeb.PostLive.{Composer, List}
 
   @kinds %{"recordings" => :audio, "photos" => :image_set, "tidings" => :tiding}
@@ -41,6 +41,7 @@ defmodule KhenesWeb.ProfileLive do
      |> assign_stats()
      # First in line: the two below keep these messages to themselves.
      |> attach_hook(:numbers, :handle_info, &numbers/2)
+     |> ComingUp.follow({:host, owner.id}, viewer: user, limit: 5)
      |> OnAir.follow()
      |> List.start({:people, [owner.id]},
        viewer: user,
@@ -262,6 +263,18 @@ defmodule KhenesWeb.ProfileLive do
           </span>
           <span class="btn btn-primary btn-sm shrink-0">{if @mine?, do: "Open", else: "Join"}</span>
         </.link>
+
+        <section
+          :if={@coming_up != []}
+          id="coming-up"
+          class="mt-6"
+          aria-labelledby="coming-up-title"
+        >
+          <h2 id="coming-up-title" class="heading pb-3">Coming up</h2>
+          <div class="rows">
+            <.plan_row :for={plan <- @coming_up} plan={plan} viewer={@user} by?={false} />
+          </div>
+        </section>
 
         <div id="stats" class="mt-6 grid grid-cols-4 gap-3 border-y border-rule">
           <.stat count={@post_count} label={plural(@post_count, "Post")} />

@@ -3,9 +3,10 @@ defmodule KhenesWeb.GatheringLive.Show do
   A room, for the people in it: the sound, who is here, what is being said, and
   hearts and torches that everyone sees rise.
 
-  One page for the whole life of a Gathering. Someone who comes early waits here
-  and it starts by itself; when it ends the player gives way to how it went and,
-  a little later, to the recording.
+  One page for the whole life of a Gathering. While it is only planned it says
+  when, and people ask to be reminded. Someone who comes early waits here and it
+  starts by itself; when it ends the player gives way to how it went and, a little
+  later, to the recording.
 
   The sound is the app's one player (`assets/js/player`), so it carries on in the
   dock when someone leaves this page. People, chat, reactions and captions come
@@ -14,7 +15,8 @@ defmodule KhenesWeb.GatheringLive.Show do
 
   use KhenesWeb, :live_view
 
-  alias Khenes.{Gatherings, Media, Posts, Recordings, Social}
+  alias Khenes.{Gatherings, Media, Plans, Posts, Recordings, Social}
+  alias Khenes.Gatherings.{Clock, Gathering}
   alias Khenes.Media.Transcription
   alias KhenesWeb.GatheringLive.Room
   alias KhenesWeb.Visitor
@@ -25,12 +27,16 @@ defmodule KhenesWeb.GatheringLive.Show do
   # stays after the end when the browser never says it has heard everything.
   @last_words_ms 30_000
 
+  # From this long before a planned start the page is a waiting room, with the
+  # chat open and a player to wait with. Before that it is an invitation.
+  @doors_s 60 * 60
+
   @impl true
   def mount(%{"id" => id}, session, socket) do
     gathering = Gatherings.get!(id)
     scope = socket.assigns.current_scope
     user = scope && scope.user
-    ended? = gathering.status == :ended
+    ended? = gathering.status in [:ended, :cancelled, :missed]
 
     if connected?(socket) do
       Phoenix.PubSub.subscribe(Khenes.PubSub, "gathering:#{gathering.id}:segments")
@@ -51,18 +57,66 @@ defmodule KhenesWeb.GatheringLive.Show do
      |> Room.enter(gathering, person: Visitor.person(scope, session), as: role)
      |> assign(
        page_title: gathering.title,
+       page_description: description(gathering),
+       page_image: gathering.user.profile.avatar_url,
        gathering: gathering,
        user: user,
        mine?: mine?,
        # Whoever was here when it ended can finish their conversation.
-       talking?: not ended?,
+       talking?: not ended? and doors_open?(gathering),
        last_words?: false,
        clinging?: user != nil and Social.clinging?(user.id, gathering.user_id),
        can_caption?: Transcription.available?(),
        recording: user && Recordings.latest_for(user.id, gathering.id),
        head_sequence: Media.current_sequence(gathering.id)
      )
-     |> assign_outcome()}
+     |> assign_outcome()
+     |> assign_plan()
+     |> open_doors()}
+  end
+
+  # What a link to it says where it is shared. Nobody's own clock is known there,
+  # so it is the host's, by name.
+  defp description(%{status: :scheduled, local_time: local, time_zone: zone} = gathering)
+       when local != nil do
+    "Live with #{gathering.user.profile.display_name} on " <>
+      Calendar.strftime(local, "%A %-d %B at %-I:%M %p") <> ", #{Clock.place(zone)} time."
+  end
+
+  defp description(gathering), do: "Live with #{gathering.user.profile.display_name} on Khenes."
+
+  defp doors_open?(%{scheduled_for: nil}), do: true
+  defp doors_open?(%{status: status}) when status != :scheduled, do: true
+  defp doors_open?(gathering), do: until_doors(gathering) <= 0
+
+  defp until_doors(gathering),
+    do: DateTime.diff(gathering.scheduled_for, DateTime.utc_now()) - @doors_s
+
+  # A page that is left open turns into the waiting room by itself.
+  defp open_doors(%{assigns: %{gathering: gathering, talking?: talking?}} = socket) do
+    if connected?(socket) and not talking? and Gathering.planned?(gathering) do
+      wait = gathering |> until_doors() |> max(0) |> min(86_400)
+      Process.send_after(self(), :doors, (wait + 1) * 1000)
+    end
+
+    socket
+  end
+
+  # Who is going, while it is still to come, and the next time of one that
+  # repeats, once this one is not.
+  defp assign_plan(%{assigns: %{gathering: gathering, user: user}} = socket) do
+    planned? = Gathering.planned?(gathering)
+    next = if not planned?, do: Plans.next_of(gathering)
+    ids = [gathering.id | if(next, do: [next.id], else: [])]
+    going = Plans.going(ids, user && user.id)
+
+    assign(socket,
+      planned?: planned?,
+      going: going[gathering.id],
+      goers: if(planned?, do: Plans.who_is_going(gathering.id), else: []),
+      next: next,
+      next_going: next && going[next.id]
+    )
   end
 
   # What is left of a room once it is over.
@@ -80,6 +134,22 @@ defmodule KhenesWeb.GatheringLive.Show do
       assign(socket, :clinging?, Social.toggle_cling(user.id, host_id))
     end)
   end
+
+  # For this one, or for the next time of the same.
+  def handle_event("remind", %{"id" => id}, socket) do
+    signed_in(socket, fn user ->
+      with {:ok, id} <- Ecto.UUID.cast(id), do: Plans.toggle_reminder(id, {:user, user.id})
+      assign_plan(socket)
+    end)
+  end
+
+  def handle_event("call_off", params, %{assigns: %{mine?: true}} = socket) do
+    which = if params["which"] == "this", do: :this, else: :all
+    Plans.call_off(socket.assigns.gathering, which)
+    {:noreply, reload(socket, socket.assigns.gathering.id)}
+  end
+
+  def handle_event("call_off", _params, socket), do: {:noreply, socket}
 
   # The browser has played the room to its end (RoomStage in hooks/index.js).
   def handle_event("heard_out", _params, socket),
@@ -135,7 +205,16 @@ defmodule KhenesWeb.GatheringLive.Show do
      |> put_flash(:error, "That copy didn't work. Please try again.")}
   end
 
-  def handle_info({:gathering_live, id}, socket), do: {:noreply, reload(socket, id)}
+  def handle_info({:gathering_live, id}, socket),
+    do: {:noreply, socket |> reload(id) |> assign(:talking?, true)}
+
+  def handle_info({news, id}, socket) when news in [:gathering_moved, :gathering_cancelled],
+    do: {:noreply, socket |> reload(id) |> talk()}
+
+  def handle_info(:doors, socket), do: {:noreply, talk(socket)}
+
+  def handle_info({:going, _id, count}, socket),
+    do: {:noreply, update(socket, :going, &%{&1 | count: count})}
 
   def handle_info({:gathering_ended, id}, socket) do
     was_live? = socket.assigns.gathering.status == :live
@@ -155,6 +234,12 @@ defmodule KhenesWeb.GatheringLive.Show do
 
   def handle_info(_message, socket), do: {:noreply, socket}
 
+  # Whether the room is open for talking, now that its time may have changed.
+  defp talk(%{assigns: %{gathering: gathering}} = socket) do
+    waiting? = Gathering.planned?(gathering) and doors_open?(gathering)
+    socket |> assign(:talking?, socket.assigns.talking? or waiting?) |> open_doors()
+  end
+
   defp reload(socket, id) do
     user = socket.assigns.user
 
@@ -164,6 +249,7 @@ defmodule KhenesWeb.GatheringLive.Show do
       recording: user && Recordings.latest_for(user.id, id)
     )
     |> assign_outcome()
+    |> assign_plan()
   end
 
   # ── Render ────────────────────────────────────────────────────────────
@@ -204,6 +290,13 @@ defmodule KhenesWeb.GatheringLive.Show do
                   <span id="crowd" class="text-ink-2 tabular-nums">
                     <span data-count>{@room.count}</span> listening
                   </span>
+                <% :scheduled when @planned? -> %>
+                  <.moment at={@gathering.scheduled_for} class="font-semibold text-red" />
+                  <.moment
+                    at={@gathering.scheduled_for}
+                    as={:until}
+                    class="text-ink-2 tabular-nums"
+                  />
                 <% :scheduled -> %>
                   <span class="font-semibold text-ink-2">Not on the air yet</span>
                   <span :if={@room.count > 1} id="crowd" class="text-ink-2 tabular-nums">
@@ -211,6 +304,10 @@ defmodule KhenesWeb.GatheringLive.Show do
                   </span>
                 <% :ended -> %>
                   <span class="font-semibold text-ink-2">Ended</span>
+                <% :cancelled -> %>
+                  <span class="font-semibold text-ink-2">Called off</span>
+                <% :missed -> %>
+                  <span class="font-semibold text-ink-2">It didn't happen</span>
               <% end %>
             </p>
             <h1 class="title mt-2">{@gathering.title}</h1>
@@ -241,12 +338,10 @@ defmodule KhenesWeb.GatheringLive.Show do
             <% :live -> %>
               {stage(assigns)}
             <% :scheduled -> %>
-              <div id="waiting" class="mt-8 border-y border-rule py-8">
-                <p class="heading">It hasn't started.</p>
-                <p class="mt-1 text-ink-2 leading-relaxed">
-                  Leave this page open. The sound starts by itself the moment {@gathering.user.profile.display_name} goes live.
-                </p>
-              </div>
+              {if @planned?, do: plan(assigns)}
+              {if @talking? and !@mine?, do: waiting(assigns)}
+            <% status when status in [:cancelled, :missed] -> %>
+              {off(assigns)}
             <% :ended when @last_words? -> %>
               {stage(assigns)}
             <% :ended -> %>
@@ -293,7 +388,150 @@ defmodule KhenesWeb.GatheringLive.Show do
           </div>
         </section>
       </div>
+      <.dialog :if={@mine? and @planned?} id="call-off" title="Call it off?">
+        <p class="text-ink-2 leading-relaxed">
+          <%= if @going.count > 0 do %>
+            {@going.count} {plural(@going.count, "person", "people")} asked to be reminded. They are told that it is off.
+          <% else %>
+            It stays in the feed, marked as called off.
+          <% end %>
+        </p>
+        <div class="flex flex-wrap justify-end gap-2 pt-6">
+          <button type="button" data-dialog-close class="btn">Keep it</button>
+          <button
+            :if={@gathering.repeats}
+            type="button"
+            id="call-off-this"
+            data-dialog-close
+            phx-click="call_off"
+            phx-value-which="this"
+            class="btn"
+          >
+            Only this time
+          </button>
+          <button
+            type="button"
+            id="call-off-all"
+            data-dialog-close
+            phx-click="call_off"
+            phx-value-which="all"
+            class="btn btn-primary"
+          >
+            {if @gathering.repeats, do: "This and all after it", else: "Call it off"}
+          </button>
+        </div>
+      </.dialog>
     </Layouts.app>
+    """
+  end
+
+  # An invitation, and for its host the way in.
+  defp plan(assigns) do
+    ~H"""
+    <div id="plan" class="mt-8 border-y border-rule py-8">
+      <.words
+        :if={@gathering.note not in [nil, ""]}
+        text={@gathering.note}
+        class="mb-6 max-w-prose leading-relaxed"
+      />
+      <p :if={@gathering.repeats} id="repeats" class="mb-6 text-sm text-ink-2">
+        {repeats(@gathering.repeats)}, at the same time.
+      </p>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <%= if @mine? do %>
+          <.link
+            id="open-studio"
+            navigate={~p"/gatherings/new?#{[plan: @gathering.id]}"}
+            class="btn btn-primary"
+          >
+            <.icon name="hero-microphone" /> Open the studio
+          </.link>
+          <.link
+            id="edit-plan"
+            navigate={~p"/gatherings/new?#{[plan: @gathering.id, edit: 1]}"}
+            class="btn"
+          >
+            Change
+          </.link>
+          <button type="button" id="ask-call-off" data-dialog-open="call-off" class="btn btn-quiet">
+            Call it off
+          </button>
+        <% else %>
+          <.remind_button
+            id="remind"
+            gathering={@gathering}
+            reminded?={@going.mine?}
+            member?={@user != nil}
+            size=""
+          />
+          <.calendar_menu gathering={@gathering} />
+        <% end %>
+        <.share_button
+          path={~p"/gatherings/#{@gathering.id}"}
+          title={"#{@gathering.title}, live on Khenes"}
+          class="btn"
+        />
+      </div>
+      <div class="mt-5"><.going people={@goers} count={@going.count} /></div>
+      <p :if={@mine? and @going.count == 0} class="mt-5 text-sm text-ink-2 max-w-prose">
+        Your clingers have been told. Share the link too: anyone can ask to be reminded, without an
+        account.
+      </p>
+    </div>
+    """
+  end
+
+  # Something to press now, because a phone lets a page start sound only after
+  # that, and stops a page that is silent once it is locked.
+  defp waiting(assigns) do
+    ~H"""
+    <.playable
+      of={@gathering}
+      id="waiting"
+      data-stage
+      class={["border-b border-rule py-8", !@planned? && "mt-8 border-t"]}
+    >
+      <div class="flex items-center gap-6">
+        <.play_button title="the waiting room" size={:lg} />
+        <div class="min-w-0">
+          <p class="heading">
+            <span class="state-idle state-paused state-failed">Wait here, and it starts by itself.</span>
+            <span class="state-loading state-playing">You're in. It starts by itself.</span>
+          </p>
+          <p class="mt-1 text-ink-2 leading-relaxed">
+            <span class="state-idle state-paused state-failed">
+              Press play and you can lock your phone. You hear a quiet tone until {@gathering.user.profile.display_name} is live.
+            </span>
+            <span class="state-loading state-playing">
+              Lock your phone if you like. The quiet tone gives way to {@gathering.user.profile.display_name}'s voice.
+            </span>
+          </p>
+        </div>
+      </div>
+    </.playable>
+    """
+  end
+
+  # It was called off, or its host never came.
+  defp off(assigns) do
+    ~H"""
+    <div id="off" class="mt-8 border-y border-rule py-8">
+      <p class="text-ink-2 leading-relaxed">
+        {if @gathering.status == :cancelled,
+          do: "#{@gathering.user.profile.display_name} called this one off.",
+          else: "#{@gathering.user.profile.display_name} did not go live this time."}
+      </p>
+      {next(assigns)}
+    </div>
+    """
+  end
+
+  defp next(assigns) do
+    ~H"""
+    <div :if={@next} id="next" class="rows mt-6">
+      <.plan_row plan={%{gathering: @next, going: @next_going}} viewer={@user} by?={false} />
+    </div>
     """
   end
 
@@ -335,7 +573,12 @@ defmodule KhenesWeb.GatheringLive.Show do
         </span>
         <span :if={!@mine?} class="state-idle">Press play to listen.</span>
         <span class="state-loading">Tuning in…</span>
-        <span class="state-playing">You hear it about ten seconds after it is said.</span>
+        <span class="if-holding">
+          The connection dropped. Stay on, it comes back by itself, also with your phone locked.
+        </span>
+        <span class="state-playing unless-holding">
+          You hear it about ten seconds after it is said. It plays on when you lock your phone.
+        </span>
         <span class="state-paused">Paused. Press play to come back to what is being said now.</span>
         <span class="state-failed">
           The sound isn't coming through. Check your connection and press play again.
@@ -470,6 +713,11 @@ defmodule KhenesWeb.GatheringLive.Show do
         <% end %>
         <p :if={@recording} class="mt-4"><.copy_state recording={@recording} /></p>
       </div>
+
+      <section :if={@next} class="mt-10" aria-labelledby="next-title">
+        <h2 id="next-title" class="heading">The next one</h2>
+        {next(assigns)}
+      </section>
 
       <p :if={!@mine? and !@clinging?} class="note mt-8">
         <%= if @user do %>

@@ -7,7 +7,8 @@ defmodule KhenesWeb.DockLive do
   between pages replaces only the page, so this one, its sound and its
   connection carry on. It is also the browser's line to the server for
   everything that is not about the current page: the unread count, how far
-  someone is into a recording, and which room they are in.
+  someone is into a recording, which room they are in, and whether this browser may
+  be reached while Khenes is closed (`Khenes.Push`).
 
   The controls belong to `assets/js/hooks/dock.js`; this module draws them once
   and then only sends and receives.
@@ -19,7 +20,9 @@ defmodule KhenesWeb.DockLive do
 
   import KhenesWeb.StudioComponents, only: [mute_button: 1]
 
-  alias Khenes.{Gatherings, Listening, Notifications, Rooms}
+  require Logger
+
+  alias Khenes.{Gatherings, Listening, Notifications, Plans, Push, Rooms}
   alias KhenesWeb.{NotificationText, Visitor}
 
   @impl true
@@ -32,8 +35,12 @@ defmodule KhenesWeb.DockLive do
         user_id: user_id,
         person: Visitor.person(scope, session),
         room: nil,
+        # This page is from before the last deploy.
+        outdated?: connected?(socket) and static_changed?(socket),
         unread: if(user_id, do: Notifications.unread_count(user_id), else: 0)
       )
+
+    socket = if socket.assigns.outdated?, do: push_event(socket, "outdated", %{}), else: socket
 
     if connected?(socket) && user_id do
       Phoenix.PubSub.subscribe(Khenes.PubSub, "user:#{user_id}:notifications")
@@ -57,8 +64,8 @@ defmodule KhenesWeb.DockLive do
       nil ->
         {:noreply, socket}
 
-      # It ended while this browser was offline.
-      %{status: :ended, title: title} ->
+      # It ended, or was called off, while this browser was offline.
+      %{status: status, title: title} when status in [:ended, :cancelled, :missed] ->
         {:noreply, push_event(socket, "room_over", %{id: id, title: title})}
 
       gathering ->
@@ -77,6 +84,46 @@ defmodule KhenesWeb.DockLive do
       do: Listening.heard(socket.assigns.user_id, ms, :room)
 
     {:noreply, socket}
+  end
+
+  # This browser may be told things while no page is open. It says so again on
+  # every visit, which is how it changes hands when someone else signs in.
+  def handle_event("push_on", %{"subscription" => subscription}, socket) do
+    case Push.subscribe(socket.assigns.user_id, subscription) do
+      {:ok, _} ->
+        {:reply, %{ok: true}, socket}
+
+      # A push service that is not in the list yet would otherwise go unnoticed.
+      {:error, changeset} ->
+        host = is_map(subscription) && URI.parse(to_string(subscription["endpoint"])).host
+
+        Logger.warning(
+          "Refused a push subscription at #{inspect(host)}: #{inspect(changeset.errors)}"
+        )
+
+        {:reply, %{ok: false}, socket}
+    end
+  end
+
+  def handle_event("push_off", %{"endpoint" => endpoint}, socket) when is_binary(endpoint) do
+    Push.unsubscribe(endpoint)
+    {:reply, %{ok: true}, socket}
+  end
+
+  # A visitor wants to be reminded: of one Gathering, in this browser. (A member's
+  # button is answered by the page, see KhenesWeb.ComingUp.)
+  def handle_event("remind_here", %{"id" => id, "subscription" => sub, "on" => on?}, socket) do
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         {:ok, %{id: browser}} <- Push.subscribe(socket.assigns.user_id, sub),
+         :ok <-
+           if(on?,
+             do: Plans.remind(id, {:browser, browser}),
+             else: Plans.forget(id, {:browser, browser})
+           ) do
+      {:reply, %{ok: true}, socket}
+    else
+      _ -> {:reply, %{ok: false}, socket}
+    end
   end
 
   defp enter_room(socket, gathering) do
@@ -131,7 +178,8 @@ defmodule KhenesWeb.DockLive do
   def handle_info({:listeners, %{count: count}}, socket),
     do: {:noreply, push_event(socket, "listeners", %{count: count})}
 
-  def handle_info({:gathering_ended, id}, %{assigns: %{room: %{id: id} = room}} = socket) do
+  def handle_info({news, id}, %{assigns: %{room: %{id: id} = room}} = socket)
+      when news in [:gathering_ended, :gathering_cancelled] do
     {:noreply, socket |> leave_room() |> push_event("room_over", %{id: id, title: room.title})}
   end
 
@@ -156,6 +204,14 @@ defmodule KhenesWeb.DockLive do
   end
 
   # ── Render ────────────────────────────────────────────────────────────
+
+  defp install_steps do
+    [
+      "Press the Share button of your browser.",
+      "Choose \"Add to Home Screen\", then \"Add\".",
+      "Open Khenes from there and press \"Remind me\" or \"Turn on\" again."
+    ]
+  end
 
   @impl true
   def render(assigns) do
@@ -259,6 +315,42 @@ defmodule KhenesWeb.DockLive do
     </div>
 
     <div id="toasts" class="toasts" role="status" aria-live="polite" phx-update="ignore"></div>
+
+    <.dialog id="install-ios" title="Put Khenes on your Home Screen">
+      <p class="text-ink-2 leading-relaxed">
+        On an iPhone or iPad this is what lets Khenes tell you when someone goes live, also while it
+        is closed.
+      </p>
+      <ol class="mt-4 rows">
+        <li :for={{step, n} <- Enum.with_index(install_steps(), 1)} class="row">
+          <span class="size-7 shrink-0 rounded-full bg-sunken flex items-center justify-center text-sm font-semibold">
+            {n}
+          </span>
+          <span>{step}</span>
+        </li>
+      </ol>
+    </.dialog>
+
+    <.dialog id="no-push" title="This browser can't remind you">
+      <p class="text-ink-2 leading-relaxed">
+        <span class="push-denied">
+          Notifications from Khenes are blocked here. Allow them in the browser's settings for this
+          site and press the button again.
+        </span>
+        <span class="push-unsupported">
+          It has no way to reach you once Khenes is closed.
+        </span>
+        Putting it in your calendar works everywhere.
+      </p>
+      <div class="mt-6 flex flex-wrap justify-end gap-2">
+        <.link :if={!@user_id} navigate={~p"/users/register"} class="btn" data-dialog-close>
+          Create an account
+        </.link>
+        <a id="no-push-calendar" data-calendar href="#" class="btn btn-primary" download>
+          <.icon name="hero-calendar" /> Add to calendar
+        </a>
+      </div>
+    </.dialog>
     """
   end
 end

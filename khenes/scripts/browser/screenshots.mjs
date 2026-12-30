@@ -19,7 +19,8 @@ const first = async (path, selector) => {
   await scout.goto(base + path)
   return scout.eval(`document.querySelector(${JSON.stringify(selector)})?.getAttribute("href")`)
 }
-const room = await first("/gatherings", 'a[href^="/gatherings/"]:not([href$="/new"])')
+const room = await first("/gatherings", '#rooms a[href^="/gatherings/"]')
+const plan = await first("/gatherings", '#coming-up a[href^="/gatherings/"]')
 const me = await first("/feed", 'nav a[href^="/profile/"]')
 const post = await first(me, 'a[href^="/posts/"]')
 
@@ -27,6 +28,7 @@ const screens = [
   [guest, "home", "/"], [guest, "login", "/users/log-in"], [guest, "register", "/users/register"],
   [guest, "guest-feed", "/feed"],
   [member, "feed", "/feed"], [member, "live", "/gatherings"], [member, "room", room],
+  [member, "plan", plan], [guest, "guest-plan", plan], [member, "later", "/gatherings/new?when=later"],
   [member, "studio", "/gatherings/new"], [member, "profile", me], [member, "clingers", `${me}/clingers`],
   [member, "post", post], [member, "alerts", "/notifications"], [member, "settings", "/users/settings"],
 ].filter(([, name, path]) => path && (!only.length || only.includes(name)))

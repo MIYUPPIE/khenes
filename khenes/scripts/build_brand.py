@@ -33,12 +33,12 @@ def mark() -> Image.Image:
     return figures.reduce(2)
 
 
-def icon(figures: Image.Image, size: int, fill: float, tile=CLEAR, rounded=False) -> Image.Image:
+def icon(figures: Image.Image, size: int, fill: float, tile=CLEAR, rounded=False, ink_color=RED) -> Image.Image:
     """The figures centred on a square, their height = fill * size."""
     height = round(size * fill)
     small = figures.resize((round(figures.width * height / figures.height), height), Image.LANCZOS)
     square = Image.new("RGBA", (size, size), tile)
-    ink = Image.new("RGBA", small.size, RED + (255,))
+    ink = Image.new("RGBA", small.size, ink_color + (255,))
     ink.putalpha(small)
     square.alpha_composite(ink, ((size - small.width) // 2, (size - small.height) // 2))
     if rounded:
@@ -57,6 +57,8 @@ def main() -> None:
     icon(figures, 512, 0.54, WHITE).save(icons / "icon-maskable-512.png", optimize=True)
     icon(figures, 180, 0.62, WHITE).save(icons / "apple-touch-icon.png", optimize=True)
     icon(figures, 64, 1.0).save(icons / "tab.png", optimize=True)
+    # Android draws the small mark of a notification from its outline alone
+    icon(figures, 96, 0.9, ink_color=(255, 255, 255)).save(icons / "badge.png", optimize=True)
     icon(figures, 48, 1.0).save(STATIC / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
 
 

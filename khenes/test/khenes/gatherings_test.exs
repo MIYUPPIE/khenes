@@ -74,7 +74,7 @@ defmodule Khenes.GatheringsTest do
       user = user_fixture()
       {:ok, gathering} = Gatherings.create_gathering(user.id, %{"title" => "Sunday service"})
 
-      assert Gatherings.manifest_url(gathering) == "/media/gatherings/#{gathering.id}/index.m3u8"
+      assert Gatherings.manifest_url(gathering) == "/media/gatherings/#{gathering.id}/live.m3u8"
     end
   end
 

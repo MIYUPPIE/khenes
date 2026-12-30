@@ -140,6 +140,8 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     padding-bottom: var(--floor);
+    /* a phone on its side has its camera there */
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   }
   html { overflow-y: scroll; scroll-padding-top: calc(var(--masthead) + 1.5rem); }
   button, summary, label:has(input, select) { touch-action: manipulation; }
@@ -158,6 +160,13 @@
 :root:not([data-lost]) .when-lost,
 :root[data-lost] .unless-lost,
 :not([data-behind]) > * > .if-behind,
+:root:not([data-installable]) .if-installable,
+:root:not([data-push="on"]) .push-on,
+:root:not([data-push="off"]) .push-off,
+:root:not([data-push="install"]) .push-install,
+:root:not([data-push="denied"]) .push-denied,
+:root:not([data-push="unsupported"]) .push-unsupported,
+:root[data-push="on"] .unless-push-on,
 :root:not([data-unread]) .unread,
 :root:has(#studio) .dock-air { display: none; }
 
@@ -351,6 +360,22 @@
     border-radius: 6px;
     padding: 0.875rem;
   }
+
+  /* a leaf from a calendar */
+  .leaf {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 3rem;
+    height: 3.25rem;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--surface);
+  }
+  .leaf-month { font-size: 0.6875rem; font-weight: 700; line-height: 1; color: var(--red); }
+  .leaf-day { margin-top: 0.1875rem; font-family: var(--font-serif); font-size: 1.5rem; line-height: 1; }
 
   .note {
     border: 1px solid var(--rule);
@@ -594,6 +619,11 @@
   [data-state="idle"] .state-idle, [data-state="loading"] .state-loading,
   [data-state="playing"] .state-playing, [data-state="paused"] .state-paused,
   [data-state="ended"] .state-idle, [data-state="failed"] .state-failed { display: inline; }
+
+  /* the tone plays, because the room has not begun or cannot be heard */
+  .if-holding { display: none; }
+  [data-hold="line"] .if-holding { display: inline; }
+  [data-hold="line"] .unless-holding, [data-hold="line"] .state-loading { display: none; }
 
   /* controls that act on what is playing, on the page of one recording */
   [data-state="idle"] .while-current { visibility: hidden; }

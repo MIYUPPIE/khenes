@@ -70,6 +70,9 @@ config :khenes,
   whisper_final_model: Path.join([whisper_dir_test, "models", "ggml-small.en.bin"]),
   whisper_server_port: 8091
 
+# Push messages go to the test instead of to a browser maker (see Khenes.Push).
+config :khenes, :push_request, plug: {Req.Test, Khenes.Push}
+
 # Disable swoosh api client as it is only required for production adapters
 config :swoosh, :api_client, false
 

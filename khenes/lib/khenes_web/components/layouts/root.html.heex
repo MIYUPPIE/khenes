@@ -2,11 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#fbfaf8" />
     <meta name="csrf-token" content={get_csrf_token()} />
     <!-- The live player, fetched the first time someone enters a room. -->
     <meta name="hls-src" content={~p"/assets/js/hls.js"} />
+    <!-- What the browser needs to let us reach it later (Khenes.Push). -->
+    <meta name="push-key" content={Khenes.Push.public_key()} />
     <script>
       // Set data-theme before first paint to avoid a flash of the wrong
       // theme. Preference persists in localStorage; falls back to the

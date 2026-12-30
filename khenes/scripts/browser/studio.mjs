@@ -158,7 +158,7 @@ try {
   // While the line is cut the browser says so itself; that is the test.
   const errors = pages.flatMap(page => page.errors).filter(e => !/ERR_(EMPTY_RESPONSE|CONNECTION|SOCKET)|WebSocket connection/.test(e))
     // Asked for before the first four seconds were written; it asks again.
-    .filter(e => !/404.*index\.m3u8/.test(e))
+    .filter(e => !/404.*live\.m3u8/.test(e))
   check(errors.length === 0, errors.length ? errors.join("\n") : "no console errors")
 } catch (error) {
   console.error(`FAILED ${error.message}`)

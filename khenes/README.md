@@ -46,6 +46,27 @@ LLM-quality-dependent test suite.
 - **A room is a process** (`Khenes.Rooms`): who is here, the last messages,
   hearts and torches. Counts are of real people, one per person however many tabs
   they have. Only the totals are kept once it is over.
+- **A Gathering can be planned** (`Khenes.Plans`). It is announced in the feed by a
+  post that later says it is live, and later still where to hear it. People press
+  "Remind me", also without an account. `Khenes.Workers.KeepPlans` runs every
+  minute and does whatever is due: the reminder 15 minutes before, giving up on a
+  host who is two hours late, and planning the next time of one that repeats. The
+  time is kept as the host's own clock shows it, so it does not shift with summer
+  time.
+- **People are told with Khenes closed** (`Khenes.Push`, web push). There is nothing
+  to configure: the keys come from `SECRET_KEY_BASE`. The clingers of a host hear
+  that something was planned and that it is live; whoever asked to be reminded
+  also hears that it is about to begin, was moved or is off. Each kind can be
+  switched off under Notifications.
+- **A room never goes silent while someone wants to hear it**
+  (`assets/js/player/engine.mjs`). A phone puts a locked page to sleep once it is
+  silent, and then nothing can wake it. So before a room begins, and when the
+  connection is lost, the same player plays a quiet tone and keeps looking for the
+  sound. iPhones play the stream with the system's own player, everything else
+  with hls.js (`stream.mjs`).
+- **Listeners load `live.m3u8`**, the last three minutes, and not the whole
+  playlist, which after some hours is bigger than the sound
+  (`Khenes.Media.LivePlaylist`).
 - **Going live** is `KhenesWeb.GatheringLive.New`: set up, studio, summary. The
   microphone belongs to the tab (`assets/js/broadcast/session.js`), so the host
   can leave the studio page while on the air.
@@ -83,6 +104,9 @@ In production both are in `MEDIA_ROOT`, unless they are in a bucket.
 mix precommit                         # compile, format, Elixir and JS tests
 node scripts/browser/studio.mjs       # a whole broadcast in a real browser
 node scripts/browser/interactions.mjs # writing, hearts, comments, listening, lost lines
+node scripts/browser/listening.mjs    # a hidden page, a tunnel, the lock screen's buttons
+node scripts/browser/pwa.mjs          # installing, push messages, reminders, no connection
+node scripts/browser/push_for_real.mjs # a reminder through Google's push service; needs the internet
 node scripts/browser/screenshots.mjs  # every page, phone and desktop, light and dark
 scripts/release_smoke_test.sh         # the production build
 ```
@@ -90,6 +114,30 @@ scripts/release_smoke_test.sh         # the production build
 The browser checks need Chrome, Node 22 or newer, ffmpeg, and a running
 server with the content of `scripts/demo_seed.exs`. Use a database of its own for
 that (`DEV_DB=khenes_design PORT=4321 RTMP_PORT=19351 mix phx.server`).
+
+`listening.mjs` and `push_for_real.mjs` also need `DEV_DB` (and the first one
+`RTMP_PORT`) as the server has them. They cannot replace a phone.
+
+### On a real phone
+
+What iOS and Android do with a locked screen can only be seen on one. It needs
+HTTPS: a server that is deployed, or `config/dev.exs` with a local certificate.
+Do it before a release that touches `assets/js/player` or `priv/static/sw.js`, on an
+iPhone both in Safari and from the Home Screen, and on an Android phone:
+
+1. Join a live room and lock the phone. After ten minutes it still plays, and the
+   lock screen shows the title with a pause button that works.
+2. Open a planned room in its last hour, press play, lock the phone. When the host
+   goes live the tone gives way to their voice.
+3. In a live room, locked: flight mode for a minute, then off. The tone comes in,
+   and then the room again.
+4. In a live room, let someone call. After hanging up the room goes on.
+5. With Khenes closed and notifications on, let someone you cling to go live. The
+   phone says so, and pressing it opens the room.
+
+Known limits of iOS that no page can change: notifications only reach Khenes once
+it is on the Home Screen (iOS 16.4 and later), and a room paused from the lock
+screen for more than about half a minute has to be started again in the app.
 
 ## Brand
 

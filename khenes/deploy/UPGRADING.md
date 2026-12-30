@@ -36,6 +36,18 @@ volume, once:
     docker compose exec app sh -c 'mkdir -p /app/media_root/uploads && \
       cp -a /app/lib/*/priv/static/uploads/. /app/media_root/uploads/'
 
+**Planned Gatherings and the installable app (30 December 2026)** need two things
+besides the usual:
+
+- **Take over the `/media/` block of `deploy/nginx.conf.example`, and the `map` above
+  it.** The old one answered every live playlist and segment with a redirect, so
+  live rooms could not be heard through nginx. Then `nginx -t` and reload it.
+- Keep `SECRET_KEY_BASE`. Push messages are signed with a key made from it; with
+  another one, everybody's browser has to visit once before it can be told
+  anything again.
+
+Restart when nobody is live, as always.
+
 Each time: rebuild, run `/app/bin/migrate`, restart. Then, once, after the
 version that brought the redesign (30 December 2026):
 

@@ -58,9 +58,14 @@ config :ex_aws,
 # Background jobs: waveform/replay archiving and clip building (Phases 4/5).
 config :khenes, Oban,
   repo: Khenes.Repo,
-  queues: [media: 5, default: 10],
+  queues: [media: 5, default: 10, push: 5],
   plugins: [
-    {Oban.Plugins.Cron, crontab: [{"* * * * *", Khenes.Workers.EndAbandonedRooms}]},
+    {Oban.Plugins.Cron,
+     crontab: [
+       {"* * * * *", Khenes.Workers.EndAbandonedRooms},
+       {"* * * * *", Khenes.Workers.KeepPlans},
+       {"17 3 * * *", Khenes.Workers.KeepPlans, args: %{tidy: true}}
+     ]},
     # A recording that was being made when the server went down is made again.
     {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(60)},
     {Oban.Plugins.Pruner, max_age: 7 * 24 * 60 * 60}

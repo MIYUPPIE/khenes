@@ -35,7 +35,10 @@ defmodule KhenesWeb.PlayerComponents do
       title: gathering.title,
       by: gathering.user.profile.display_name,
       art: gathering.user.profile.avatar_url,
-      href: ~p"/gatherings/#{gathering.id}"
+      href: ~p"/gatherings/#{gathering.id}",
+      # Not on the air yet: the player waits with a quiet tone and then starts by
+      # itself, also in a locked phone.
+      waiting: gathering.status == :scheduled
     }
   end
 

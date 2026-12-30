@@ -37,7 +37,7 @@ defmodule KhenesWeb.GatheringLive.ShowTest do
   describe "before it starts" do
     test "waits, and starts by itself", %{guest: guest, room: room} = context do
       lv = enter(guest, room)
-      assert has_element?(lv, "#waiting", "It hasn't started")
+      assert has_element?(lv, "#waiting", "Wait here, and it starts by itself.")
       refute has_element?(lv, "#stage")
 
       go_live(context)

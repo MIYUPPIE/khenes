@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>No connection · Khenes</title>
+    <style>
+      :root { color-scheme: light dark; --paper: #fbfaf8; --ink: #171412; --ink-2: #57514a; --red: #d91116; --on-red: #fff }
+      @media (prefers-color-scheme: dark) { :root { --paper: #121110; --ink: #f1eee9; --ink-2: #bdb7af; --red: #f74549; --on-red: #1d0503 } }
+      body { margin: 0; min-height: 100dvh; display: grid; place-content: center; justify-items: start; gap: 1rem; padding: 2rem; box-sizing: border-box; background: var(--paper); color: var(--ink); font: 1rem/1.6 Inter, system-ui, sans-serif }
+      img { height: 2.75rem }
+      h1 { margin: 1rem 0 0; font: 500 2rem/1.15 Newsreader, Georgia, serif }
+      p { margin: 0; max-width: 26rem; color: var(--ink-2) }
+      button { margin-top: .5rem; min-height: 2.75rem; padding: 0 1.25rem; border: 0; border-radius: 6px; background: var(--red); color: var(--on-red); font: 600 .875rem Inter, system-ui, sans-serif; cursor: pointer }
+    </style>
+  </head>
+  <body>
+    <img src="/images/logo.svg" alt="Khenes">
+    <h1>You have no connection.</h1>
+    <p>This page opens by itself as soon as there is one again.</p>
+    <button type="button" onclick="location.reload()">Try now</button>
+    <script>
+      // The phone can think it is connected before it is, so it asks for real.
+      const back = () => fetch("/robots.txt", {method: "HEAD", cache: "no-store"}).then(r => r.ok && location.reload(), () => {})
+      addEventListener("online", back)
+      setInterval(back, 5000)
+    </script>
+  </body>
+</html>

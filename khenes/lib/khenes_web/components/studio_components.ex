@@ -19,6 +19,7 @@ defmodule KhenesWeb.StudioComponents do
 
   import KhenesWeb.CoreComponents, only: [icon: 1]
   import KhenesWeb.KhenesComponents, only: [plural: 2, share_button: 1]
+  import KhenesWeb.PlanComponents, only: [moment: 1]
 
   @doc """
   Whether you are on the air, always in sight. Quiet paper while nobody can hear
@@ -80,7 +81,12 @@ defmodule KhenesWeb.StudioComponents do
           <p class="flex items-center gap-2 font-semibold text-base" role="status">
             <span class="size-2.5 rounded-full border-2 border-ink-3"></span> Off air
           </p>
-          <span class="hidden sm:inline text-ink-2">Waiting for your broadcast to start…</span>
+          <span :if={!@gathering.scheduled_for} class="hidden sm:inline text-ink-2">
+            Waiting for your broadcast to start…
+          </span>
+          <span :if={@gathering.scheduled_for} id="due" class="text-ink-2 tabular-nums">
+            Due <.moment at={@gathering.scheduled_for} as={:until} />
+          </span>
           <div class="ml-auto flex items-center gap-2">
             <.share_button
               id="share-room"
@@ -89,7 +95,7 @@ defmodule KhenesWeb.StudioComponents do
               label="Share the link"
             />
             <button type="button" id="discard" phx-click="discard" class="btn btn-quiet btn-sm">
-              Discard
+              {if @gathering.scheduled_for, do: "Not yet", else: "Discard"}
             </button>
           </div>
         <% end %>

@@ -1,6 +1,7 @@
 defmodule KhenesWeb.FeedLive do
   @moduledoc """
-  Home: who is live, what you were listening to, and what your people posted.
+  Home: who is live and who will be, what you were listening to, and what your
+  people posted.
 
   The posts and everything about them come from `KhenesWeb.PostLive.List`, the
   rooms from `KhenesWeb.OnAir`. A visitor sees what everyone shares, and so does
@@ -10,10 +11,11 @@ defmodule KhenesWeb.FeedLive do
   use KhenesWeb, :live_view
 
   alias Khenes.{Listening, Posts, Social}
-  alias KhenesWeb.OnAir
+  alias KhenesWeb.{ComingUp, OnAir}
   alias KhenesWeb.PostLive.{Composer, List}
 
   @most_rooms 3
+  @most_plans 3
 
   @impl true
   def mount(_params, _session, socket) do
@@ -32,6 +34,7 @@ defmodule KhenesWeb.FeedLive do
        suggested: Social.suggest_for(user && user.id),
        clung: MapSet.new()
      )
+     |> ComingUp.follow(source, viewer: user, limit: @most_plans + 1)
      |> OnAir.follow(people(source))
      |> List.start(source, viewer: user, topic: user && user.id)}
   end
@@ -67,7 +70,7 @@ defmodule KhenesWeb.FeedLive do
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :most_rooms, @most_rooms)
+    assigns = assign(assigns, most_rooms: @most_rooms, most_plans: @most_plans)
 
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope} active={:feed}>
@@ -91,6 +94,27 @@ defmodule KhenesWeb.FeedLive do
         </div>
         <div class="rows">
           <.room_row :for={room <- Enum.take(@on_air, @most_rooms)} room={room} />
+        </div>
+      </section>
+
+      <section
+        :if={@coming_up != []}
+        id="coming-up"
+        class="pb-8"
+        aria-labelledby="coming-up-title"
+      >
+        <div class="flex items-baseline justify-between gap-4 pb-3">
+          <h2 id="coming-up-title" class="heading">Coming up</h2>
+          <.link
+            :if={length(@coming_up) > @most_plans}
+            navigate={~p"/gatherings#coming-up"}
+            class="link text-sm"
+          >
+            All of them
+          </.link>
+        </div>
+        <div class="rows">
+          <.plan_row :for={plan <- Enum.take(@coming_up, @most_plans)} plan={plan} viewer={@user} />
         </div>
       </section>
 

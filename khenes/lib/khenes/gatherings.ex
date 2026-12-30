@@ -6,14 +6,15 @@ defmodule Khenes.Gatherings do
   and what state they're in.
 
   `:rooms_changed` goes out on the topic `"gatherings"` when a room goes live,
-  ends or is renamed, for the pages that list them.
+  ends, is renamed, or is planned, moved or called off (`Khenes.Plans`), for the
+  pages that list them.
   """
 
   import Ecto.Query
 
   alias Khenes.Gatherings.Gathering
   alias Khenes.Media.GatheringSegment
-  alias Khenes.{Repo, Rooms}
+  alias Khenes.{Posts, Repo, Rooms}
 
   # A broadcasting room writes a segment every 4 seconds. One that has been
   # silent this long lost its encoder without saying goodbye.
@@ -30,7 +31,7 @@ defmodule Khenes.Gatherings do
 
   @doc """
   A user's most recent in-progress (`:scheduled` or `:live`) Gathering,
-  if any.
+  if any. One that is planned counts from when they open its studio.
 
   Lets `KhenesWeb.GatheringLive.New` resume a broadcaster straight back
   into their existing Studio session (ingest URL, effects, chat,
@@ -44,7 +45,8 @@ defmodule Khenes.Gatherings do
   def get_active_for_user(user_id) do
     Gathering
     |> where([g], g.user_id == ^user_id and g.status in [:scheduled, :live])
-    |> order_by(desc: :inserted_at)
+    |> where([g], g.status == :live or is_nil(g.scheduled_for) or not is_nil(g.opened_at))
+    |> order_by([g], desc: g.status == :live, desc: coalesce(g.opened_at, g.inserted_at))
     |> limit(1)
     |> Repo.one()
   end
@@ -53,12 +55,13 @@ defmodule Khenes.Gatherings do
   def create_gathering(user_id, attrs) do
     %Gathering{}
     |> Gathering.changeset(
-      Map.merge(attrs, %{"user_id" => user_id, "stream_key" => generate_stream_key()})
+      Map.merge(attrs, %{"user_id" => user_id, "stream_key" => new_stream_key()})
     )
     |> Repo.insert()
   end
 
-  defp generate_stream_key, do: :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false)
+  @doc "A stream key nobody can guess."
+  def new_stream_key, do: :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false)
 
   @doc "Flips a Gathering live. Called by GatheringPipeline when the encoder connects."
   def mark_live!(gathering_id) do
@@ -69,11 +72,13 @@ defmodule Khenes.Gatherings do
       |> where(id: ^gathering_id)
       |> Repo.update_all(set: [status: :live, started_at: now])
 
-    rooms_changed()
+    changed(gathering_id)
   end
 
-  defp rooms_changed do
+  @doc "Tells the pages that list rooms, and the post that announced this one."
+  def changed(gathering_id) do
     Phoenix.PubSub.broadcast(Khenes.PubSub, "gatherings", :rooms_changed)
+    Posts.announcement_changed(gathering_id)
     :ok
   end
 
@@ -92,7 +97,7 @@ defmodule Khenes.Gatherings do
     |> at_least(tally)
     |> Repo.update_all(set: [status: :ended, ended_at: ended_at])
     |> case do
-      {1, _} -> rooms_changed()
+      {1, _} -> changed(gathering_id)
       {0, _} -> :already_ended
     end
   end
@@ -157,8 +162,11 @@ defmodule Khenes.Gatherings do
 
   defp rtmp_port, do: Application.get_env(:khenes, :rtmp_port, 1935)
 
-  @doc "The HLS manifest URL a listener's <audio> hook loads."
-  def manifest_url(%Gathering{id: id}), do: "/media/gatherings/#{id}/index.m3u8"
+  @doc """
+  The playlist a listener's player loads: the last few minutes, see
+  `Khenes.Media.LivePlaylist`.
+  """
+  def manifest_url(%Gathering{id: id}), do: "/media/gatherings/#{id}/live.m3u8"
 
   @doc """
   Gatherings on air right now, newest-started first. A room whose server went
@@ -206,8 +214,11 @@ defmodule Khenes.Gatherings do
       where: g.status == :live
   end
 
+  @doc "How many Gatherings someone has opened. Plans count once they happen."
   def count_for_user(user_id) do
-    Gathering |> where(user_id: ^user_id) |> Repo.aggregate(:count)
+    Gathering
+    |> where([g], g.user_id == ^user_id and (is_nil(g.scheduled_for) or not is_nil(g.started_at)))
+    |> Repo.aggregate(:count)
   end
 
   @doc "The Gatherings `user_id` has held, latest first."
@@ -228,17 +239,21 @@ defmodule Khenes.Gatherings do
         {:gathering_renamed, gathering.title}
       )
 
-      rooms_changed()
+      changed(gathering.id)
       {:ok, gathering}
     end
   end
 
   @doc """
   Throws away a room that was opened and never used. One that has gone live is
-  ended, not discarded: `{:error, :used}`.
+  ended, not discarded: `{:error, :used}`. One that was planned has been
+  announced, and is not thrown away either: see `Khenes.Plans.close_studio/1`.
   """
   def discard(%Gathering{id: id}) do
-    case Gathering |> where(id: ^id, status: :scheduled) |> Repo.delete_all() do
+    Gathering
+    |> where([g], g.id == ^id and g.status == :scheduled and is_nil(g.scheduled_for))
+    |> Repo.delete_all()
+    |> case do
       {1, _} -> :ok
       {0, _} -> {:error, :used}
     end

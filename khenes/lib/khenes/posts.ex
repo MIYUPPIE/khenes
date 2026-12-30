@@ -12,7 +12,7 @@ defmodule Khenes.Posts do
 
   Everything that happens to a post afterwards goes out on `post:<id>`:
   `{:post_engagement, id, counts}` with counts worked out once by whoever
-  caused the change, `{:comment_added, comment}`, `{:comment_deleted, comment}`
+  caused the change, `{:post_changed, id}`, `{:comment_added, comment}`, `{:comment_deleted, comment}`
   and `{:post_deleted, id}`.
   """
 
@@ -109,6 +109,34 @@ defmodule Khenes.Posts do
     end
   end
 
+  @doc """
+  The post that tells the feed about a planned Gathering. It says whatever is true
+  of the Gathering when it is looked at: planned, live, over or called off.
+  """
+  def announce(%{id: gathering_id, user_id: user_id, title: title}) do
+    %Post{}
+    |> Post.changeset(%{
+      user_id: user_id,
+      gathering_id: gathering_id,
+      kind: :gathering,
+      title: title
+    })
+    |> Repo.insert()
+    |> after_create()
+  end
+
+  @doc "Has the announcement of a Gathering drawn again wherever it is being read."
+  def announcement_changed(gathering_id),
+    do: for(id <- announcement_ids(gathering_id), do: broadcast(id, {:post_changed, id}))
+
+  @doc "The post that announced a Gathering, if it was planned and is still there."
+  def announcement_ids(gathering_id) do
+    Post
+    |> where(gathering_id: ^gathering_id, kind: :gathering)
+    |> select([p], p.id)
+    |> Repo.all()
+  end
+
   defp after_create({:ok, post} = result) do
     fan_out_to_feed(post)
     result
@@ -173,10 +201,13 @@ defmodule Khenes.Posts do
 
   # ── Reading ──────────────────────────────────────────────────────────────
 
-  def get_post!(id), do: Post |> Repo.get!(id) |> Repo.preload([:media, user: :profile])
+  # Everything a card shows of the post itself.
+  @card [:media, :gathering, user: :profile]
+
+  def get_post!(id), do: Post |> Repo.get!(id) |> Repo.preload(@card)
 
   @doc "The same for a post that may just have been deleted."
-  def get_post(id), do: Post |> Repo.get(id) |> Repo.preload([:media, user: :profile])
+  def get_post(id), do: Post |> Repo.get(id) |> Repo.preload(@card)
 
   def count_for_user(user_id) do
     Post |> where(user_id: ^user_id) |> Repo.aggregate(:count)
@@ -224,7 +255,7 @@ defmodule Khenes.Posts do
     |> older_than(opts[:after])
     |> order_by(desc: :inserted_at, desc: :id)
     |> limit(^Keyword.get(opts, :limit, 50))
-    |> preload([:media, user: :profile])
+    |> preload(^@card)
     |> Repo.all()
   end
 
@@ -253,7 +284,7 @@ defmodule Khenes.Posts do
   @doc "The replay made from a Gathering, if it has been published."
   def replay_of(gathering_id) do
     Post
-    |> where(gathering_id: ^gathering_id)
+    |> where(gathering_id: ^gathering_id, kind: :audio)
     |> preload([:media, user: :profile])
     |> Repo.one()
   end

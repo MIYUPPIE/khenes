@@ -5,13 +5,17 @@ defmodule KhenesWeb.NotificationsLive do
 
   Opening the page reads everything. What was new stays marked for as long as
   the page is open.
+
+  It is also where someone decides what may reach their phone. Whether this
+  browser can be reached at all is known by the browser, which shows the right
+  part of the panel (`assets/js/push/index.js`).
   """
 
   use KhenesWeb, :live_view
 
   on_mount {KhenesWeb.UserAuth, :require_authenticated}
 
-  alias Khenes.{Notifications, Social}
+  alias Khenes.{Notifications, Push, Social}
   alias KhenesWeb.NotificationText
 
   @impl true
@@ -72,6 +76,15 @@ defmodule KhenesWeb.NotificationsLive do
     {:noreply, update(socket, :clung, change)}
   end
 
+  def handle_event("allow", %{"kind" => kind}, %{assigns: %{user: user}} = socket) do
+    if kind in Push.kinds() do
+      {:ok, user} = Push.allow(user, kind, kind not in user.push_kinds)
+      {:noreply, assign(socket, :user, user)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   @impl true
   def handle_info({:notification_created, _notification}, socket), do: {:noreply, load(socket)}
   def handle_info(_message, socket), do: {:noreply, socket}
@@ -82,6 +95,7 @@ defmodule KhenesWeb.NotificationsLive do
     <Layouts.app flash={@flash} current_scope={@current_scope} active={:alerts}>
       <div class="mx-auto max-w-2xl">
         <h1 class="title pb-2">Notifications</h1>
+        {on_your_phone(assigns)}
 
         <section :for={{day, entries} <- @days} class="pt-6">
           <h2 class="label">{day}</h2>
@@ -107,6 +121,7 @@ defmodule KhenesWeb.NotificationsLive do
                   <span class="meta flex gap-2 mt-0.5">
                     <.time at={entry.inserted_at} />
                     <span :if={about(entry)} class="truncate">{about(entry)}</span>
+                    <.moment :if={due(entry)} at={due(entry)} class="shrink-0 font-semibold" />
                   </span>
                 </span>
               </.link>
@@ -129,6 +144,63 @@ defmodule KhenesWeb.NotificationsLive do
         </.empty_state>
       </div>
     </Layouts.app>
+    """
+  end
+
+  @kinds [
+    {"live", "Someone you cling to goes live"},
+    {"planned", "They plan a Gathering"},
+    {"replies", "Comments, and people who cling to you"},
+    {"reactions", "Hearts and torches"}
+  ]
+
+  defp on_your_phone(assigns) do
+    assigns = assign(assigns, :kinds, @kinds)
+
+    ~H"""
+    <section id="push" class="panel mt-4" aria-labelledby="push-title">
+      <div class="flex items-center justify-between gap-4">
+        <div class="min-w-0">
+          <h2 id="push-title" class="heading">
+            <span class="push-on">This device tells you</span>
+            <span class="unless-push-on">Know it when Khenes is closed</span>
+          </h2>
+          <p class="mt-1 text-sm text-ink-2 leading-relaxed">
+            <span class="push-on">Also with the screen locked. What you asked to be reminded of always comes through.</span>
+            <span class="push-off">Hear about it on this device the moment someone goes live.</span>
+            <span class="push-install">Put Khenes on your Home Screen first, then it can tell you.</span>
+            <span class="push-denied">You blocked notifications here. Allow them in the browser's settings for this site.</span>
+            <span class="push-unsupported">This browser can't do that. Another one on this device might.</span>
+          </p>
+        </div>
+        <button type="button" data-push-on class="push-off btn btn-primary btn-sm shrink-0">
+          Turn on
+        </button>
+        <button
+          type="button"
+          data-dialog-open="install-ios"
+          class="push-install btn btn-primary btn-sm shrink-0"
+        >
+          Show me how
+        </button>
+        <button type="button" data-push-off class="push-on btn btn-sm shrink-0">Turn off</button>
+      </div>
+      <ul class="push-on mt-4 rows">
+        <li :for={{kind, what} <- @kinds}>
+          <label class="flex items-center justify-between gap-4 py-3 text-sm cursor-pointer">
+            {what}
+            <input
+              type="checkbox"
+              id={"allow-#{kind}"}
+              class="switch"
+              checked={kind in @user.push_kinds}
+              phx-click="allow"
+              phx-value-kind={kind}
+            />
+          </label>
+        </li>
+      </ul>
+    </section>
     """
   end
 
@@ -169,6 +241,10 @@ defmodule KhenesWeb.NotificationsLive do
     n = length(more)
     "#{one.profile.display_name}, #{two.profile.display_name} and #{n} #{plural(n, "other")}"
   end
+
+  # When it is, for news about one that is still to come.
+  defp due(%{gathering: %{status: :scheduled, scheduled_for: at}}), do: at
+  defp due(_entry), do: nil
 
   defp about(%{type: :cling}), do: nil
   defp about(%{gathering: %{title: title}}), do: title

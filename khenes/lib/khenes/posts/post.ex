@@ -6,7 +6,8 @@ defmodule Khenes.Posts.Post do
   @foreign_key_type :binary_id
   schema "posts" do
     belongs_to :user, Khenes.Accounts.User
-    # set on replays: the live Gathering this recording was made from
+    # on a replay (:audio), the live Gathering it was made from; on an
+    # announcement (:gathering), the planned one it is about
     belongs_to :gathering, Khenes.Gatherings.Gathering
 
     has_many :media, Khenes.Posts.PostMedia,
@@ -16,7 +17,7 @@ defmodule Khenes.Posts.Post do
     has_many :reactions, Khenes.Posts.Reaction
     has_many :comments, Khenes.Posts.Comment
 
-    field :kind, Ecto.Enum, values: [:audio, :image_set, :tiding]
+    field :kind, Ecto.Enum, values: [:audio, :image_set, :tiding, :gathering]
     field :title, :string
     field :body, :string
     field :duration_ms, :integer
@@ -32,7 +33,7 @@ defmodule Khenes.Posts.Post do
     |> validate_length(:title, max: 200)
     |> validate_length(:body, max: 5_000)
     |> validate_by_kind()
-    |> unique_constraint(:gathering_id)
+    |> unique_constraint(:gathering_id, name: :posts_gathering_id_kind_index)
   end
 
   defp validate_by_kind(changeset) do

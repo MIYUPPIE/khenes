@@ -18,7 +18,8 @@ defmodule KhenesWeb do
   """
 
   def static_paths,
-    do: ~w(assets fonts images favicon.ico robots.txt manifest.webmanifest sw.js)
+    do:
+      ~w(assets fonts images favicon.ico robots.txt manifest.webmanifest sw.js audio offline.html)
 
   def router do
     quote do
@@ -89,6 +90,7 @@ defmodule KhenesWeb do
       import KhenesWeb.CoreComponents
       # Khenes's own components: pages and people, posts, players, live rooms
       import KhenesWeb.KhenesComponents
+      import KhenesWeb.PlanComponents
       import KhenesWeb.PlayerComponents
       import KhenesWeb.PostComponents
       import KhenesWeb.RoomComponents

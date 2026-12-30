@@ -18,6 +18,11 @@
 # config block, outside `http {}`) — most single-broadcaster setups don't
 # need that layer, so it's omitted here.
 
+map $uri $khenes_media_cache {
+  default   "public, max-age=31536000, immutable";
+  ~\.m3u8$  "no-cache";
+}
+
 upstream khenes_app {
   # `app` matches the service name in docker-compose.yml. Use
   # 127.0.0.1:4000 instead if running the release directly on the host.
@@ -44,20 +49,30 @@ server {
   location /media/ {
     alias /srv/khenes/media_root/;
 
-    # The playlist is rewritten on every new segment — never cache it.
-    location ~ \.m3u8$ {
-      alias /srv/khenes/media_root/;
-      add_header Cache-Control "no-cache";
+    # Safari plays live rooms itself, and only when the playlist says what it is.
+    types {
+      application/vnd.apple.mpegurl m3u8;
+      video/iso.segment             m4s;
+      audio/mp4                     mp4 m4a;
+      audio/mpeg                    mp3;
+      image/jpeg                    jpg;
     }
 
-    # Segments and fMP4 init headers are immutable once written.
-    location ~ \.(m4s|mp4|m4a|aac)$ {
-      alias /srv/khenes/media_root/;
-      add_header Cache-Control "public, max-age=31536000, immutable";
-    }
+    # Asked for every four seconds by everyone in a room.
+    gzip on;
+    gzip_types application/vnd.apple.mpegurl;
+    gzip_min_length 256;
+
+    # A playlist is rewritten with every new segment: ask again each time. All the
+    # rest never changes once it is written. (Set by name in the map above: a
+    # second `location` for each kind, with an `alias` of its own, does not find
+    # any file at all.)
+    add_header Cache-Control $khenes_media_cache;
   }
 
   # ---- Everything else: Phoenix ----
+  # That includes /sw.js. Do not cache it here: it is how a phone that has Khenes
+  # installed finds out that there is a new version.
   location / {
     proxy_pass http://khenes_app;
     proxy_http_version 1.1;

@@ -2,8 +2,9 @@ defmodule Khenes.EngagementTest do
   use Khenes.DataCase, async: true
 
   import Khenes.AccountsFixtures
+  import Khenes.PlansFixtures
 
-  alias Khenes.{Engagement, Gatherings, Listening, Posts, Repo, Social}
+  alias Khenes.{Engagement, Gatherings, Listening, Plans, Posts, Repo, Social}
 
   test "counts listening, people who came back, and what they did" do
     [ada, tunde] = [user_fixture(), user_fixture()]
@@ -47,6 +48,35 @@ defmodule Khenes.EngagementTest do
            } = Map.new(Engagement.summary(7))
 
     assert Engagement.report(7) =~ ~r/Last 7 days\n\s+5  minutes listened/
+  end
+
+  test "whether planning is worth it" do
+    [ada, tunde] = [user_fixture(), user_fixture()]
+    [held, off] = [plan_fixture(ada), plan_fixture(ada)]
+    :ok = Plans.remind(held.id, {:user, tunde.id})
+    {:ok, _} = Plans.call_off(off)
+    {:ok, sudden} = Gatherings.create_gathering(ada.id, %{"title" => "Now"})
+    for room <- [held, sudden], do: :ok = Gatherings.mark_live!(room.id)
+
+    :ok =
+      Gatherings.keep_tally(held.id, %{listeners: 9, peak_listeners: 5, hearts: 0, torches: 0})
+
+    :ok =
+      Gatherings.keep_tally(sudden.id, %{listeners: 2, peak_listeners: 2, hearts: 0, torches: 0})
+
+    for _ <- 1..2, do: subscribe(tunde)
+    subscribe(nil)
+
+    assert %{
+             "posts" => 0,
+             "rooms" => 2,
+             "people in rooms" => 11,
+             "rooms that were planned" => 1,
+             "people in planned rooms" => 9,
+             "plans that came to nothing" => 1,
+             "reminders asked for" => 1,
+             "people we can reach when it is closed" => 1
+           } = Map.new(Engagement.summary(7))
   end
 
   test "an empty week is zeros" do

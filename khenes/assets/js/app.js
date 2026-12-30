@@ -3,14 +3,21 @@ import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import topbar from "../vendor/topbar"
 import {hooks as colocated} from "phoenix-colocated/khenes"
+import "./broadcast/awake.js"
 import "./broadcast/controls.js"
+import {broadcast} from "./broadcast/session.js"
 import {hooks, lengthOf} from "./hooks/index.js"
+import {player} from "./player/index.js"
+import "./push/index.js"
 import {calm} from "./ui/motion.mjs"
 import {prefs} from "./ui/prefs.mjs"
 import {beforeUpdate} from "./ui/press.js"
 import "./ui/carousel.js"
 import "./ui/dialog.js"
 import "./ui/keys.js"
+import "./ui/moments.js"
+import {steady} from "./ui/steady.mjs"
+import {visit} from "./ui/visit.js"
 
 // ── Moving between pages ─────────────────────────────────────────────
 // LiveView swaps the page; the browser crossfades it and slides the mark under
@@ -40,6 +47,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     _csrf_token: document.querySelector("meta[name='csrf-token']").content,
     posts: view?.querySelector("[phx-hook=Feed]")?.childElementCount || (back ? lengthOf(location.pathname) : 0),
     composing: view?.querySelector("[data-composing]")?.dataset.composing,
+    time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }),
   hooks: {...colocated, ...hooks},
   dom: {
@@ -58,6 +66,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
 })
 
 topbar.config({barColors: {0: "#ed1f24"}, shadowBlur: 0})
+steady(liveSocket, () => broadcast.status === "on" || ["playing", "loading"].includes(player.state.status))
 liveSocket.connect()
 window.liveSocket = liveSocket
 
@@ -87,8 +96,12 @@ window.addEventListener("phx:page-loading-stop", showPrefs)
 document.addEventListener("phx:update", showPrefs)
 showPrefs()
 
-// Chrome offers to install the app only when a service worker is registered.
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js")
+// Shows what arrives while no page is open, and opens the app without a
+// connection. Pressing a message brings people here, not to a new page.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js", {updateViaCache: "none"})
+  navigator.serviceWorker.addEventListener("message", ({data}) => data?.go && visit(data.go))
+}
 
 if (process.env.NODE_ENV === "development") {
   window.addEventListener("phx:live_reload:attached", ({detail: reloader}) => {

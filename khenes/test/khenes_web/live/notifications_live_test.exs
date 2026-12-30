@@ -73,7 +73,7 @@ defmodule KhenesWeb.NotificationsLiveTest do
       Repo.update_all(from(x in Notification, where: x.id == ^n.id), set: [inserted_at: at])
     end
 
-    assert conn |> open() |> texts("main section h2") ==
+    assert conn |> open() |> texts("main section h2.label") ==
              ["Today", "Yesterday", "This week", "Earlier"]
   end
 

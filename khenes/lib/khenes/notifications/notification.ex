@@ -11,7 +11,19 @@ defmodule Khenes.Notifications.Notification do
     belongs_to :gathering, Khenes.Gatherings.Gathering
 
     field :type, Ecto.Enum,
-      values: [:cling, :comment, :reaction, :gathering_live, :transcript_ready]
+      values: [
+        :cling,
+        :comment,
+        :reaction,
+        :gathering_live,
+        :transcript_ready,
+        # about a planned Gathering: it was planned, is about to begin, was moved,
+        # was called off
+        :gathering_planned,
+        :gathering_soon,
+        :gathering_moved,
+        :gathering_cancelled
+      ]
 
     field :reaction_kind, Ecto.Enum, values: [:heart, :torch]
     field :read_at, :utc_datetime

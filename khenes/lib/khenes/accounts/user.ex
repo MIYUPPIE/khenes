@@ -10,6 +10,8 @@ defmodule Khenes.Accounts.User do
     field :hashed_password, :string, redact: true
     field :confirmed_at, :utc_datetime
     field :authenticated_at, :utc_datetime, virtual: true
+    # what may reach their phone, see Khenes.Push
+    field :push_kinds, {:array, :string}, default: ["live", "planned", "replies"]
 
     # Read-only convenience association for preloads (e.g. `preload(user: :profile)`
     # in the Posts feed). Profile creation/updates still go through Khenes.Profiles.

@@ -15,7 +15,7 @@ defmodule KhenesWeb.PostLive.List do
 
   import Phoenix.LiveView
 
-  alias Khenes.Posts
+  alias Khenes.{Plans, Posts}
   alias KhenesWeb.PostLive.{Actions, Comments}
 
   @page 15
@@ -84,8 +84,18 @@ defmodule KhenesWeb.PostLive.List do
   end
 
   defp with_engagement(posts, viewer) do
-    engagement = Posts.engagement_for(Enum.map(posts, & &1.id), viewer && viewer.id)
-    for post <- posts, do: %{id: post.id, post: post, engagement: engagement[post.id]}
+    viewer_id = viewer && viewer.id
+    engagement = Posts.engagement_for(Enum.map(posts, & &1.id), viewer_id)
+    planned = for %{kind: :gathering, gathering_id: id} when id != nil <- posts, do: id
+    going = Plans.going(planned, viewer_id)
+
+    for post <- posts do
+      %{
+        id: post.id,
+        post: post,
+        engagement: Map.put(engagement[post.id], :going, going[post.gathering_id])
+      }
+    end
   end
 
   # Each post says for itself what happens to it.
@@ -153,6 +163,18 @@ defmodule KhenesWeb.PostLive.List do
       do: send_update(Comments, id: "comments-#{comment.post_id}", deleted: comment)
 
     {:halt, socket}
+  end
+
+  # A planned Gathering was moved, is on the air, is over.
+  defp info({:post_changed, id}, %{assigns: %{list: list}} = socket) do
+    post = if id in list.following, do: Posts.get_post(id)
+
+    if post do
+      [item] = with_engagement([post], list.viewer)
+      {:halt, stream_insert(socket, :posts, item, update_only: true)}
+    else
+      {:halt, socket}
+    end
   end
 
   defp info({:post_deleted, id}, %{assigns: %{list: list}} = socket) do

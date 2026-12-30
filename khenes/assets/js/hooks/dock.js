@@ -4,6 +4,7 @@
 import {broadcast} from "../broadcast/session.js"
 import {blockAutoplay} from "../player/page.js"
 import {player} from "../player/index.js"
+import {connected} from "../push/index.js"
 import {clock} from "../player/queue.mjs"
 import {arrive} from "../ui/motion.mjs"
 import {toast} from "../ui/toasts.js"
@@ -61,6 +62,11 @@ export const Dock = {
       this.showAir()
     })
     this.handleEvent("room_over", room => this.roomOver(room))
+    this.handleEvent("outdated", () => toast({
+      text: "There is a new version of Khenes.", icon: "hero-arrow-path",
+      action: "Reload", onAction: () => location.reload(), stay: 60_000,
+    }))
+    this.reachable()
 
     setUnread(this.el.dataset.unread)
     this.clock = setInterval(() => this.tick(), 1000)
@@ -73,7 +79,13 @@ export const Dock = {
   reconnected() {
     this.told = undefined
     this.tell()
+    this.reachable()
     setUnread(this.el.dataset.unread)
+  },
+
+  // Lets push/index.js talk to the server.
+  reachable() {
+    connected((event, payload) => new Promise(resolve => this.pushEvent(event, payload, resolve)))
   },
 
   destroyed() {
@@ -85,7 +97,7 @@ export const Dock = {
   },
 
   show() {
-    const {track, status, auto, behind} = player.state
+    const {track, status, auto, behind, hold} = player.state
     const visible = Boolean(track) && !auto && !this.onStage(track)
     const appeared = visible && this.bar.hidden
     this.bar.hidden = !visible
@@ -106,7 +118,11 @@ export const Dock = {
       this.bar.dataset.state = status
     }
     const crowd = track.kind === "room" && this.listeners ? `, ${this.listeners} listening` : ""
-    this.by.textContent = player.state.over ? "The last words" : track.by + crowd
+    this.by.textContent =
+      hold === "start" ? `${track.by} starts soon`
+      : hold === "line" ? "Waiting for the connection"
+      : player.state.over ? "The last words"
+      : track.by + crowd
     this.behind.hidden = !behind
     const following = player.upNext()
     this.next.hidden = !following

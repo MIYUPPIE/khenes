@@ -19,6 +19,7 @@ defmodule KhenesWeb.PostComponents do
   import KhenesWeb.KhenesComponents,
     only: [avatar: 1, format_duration: 1, plural: 2, plural: 3, time: 1]
 
+  import KhenesWeb.PlanComponents, only: [announcement: 1]
   import KhenesWeb.PlayerComponents
 
   alias Phoenix.LiveView.JS
@@ -93,6 +94,15 @@ defmodule KhenesWeb.PostComponents do
             <.words :if={@post.title not in [nil, ""]} text={@post.title} class="mt-3" />
           <% :audio -> %>
             <.recording post={@post} listeners={@engagement.listener_count} />
+          <% :gathering -> %>
+            <.announcement
+              :if={@post.gathering}
+              id={"about-#{@post.id}"}
+              gathering={@post.gathering}
+              host={@post.user}
+              going={@engagement.going}
+              viewer={@viewer}
+            />
         <% end %>
       </div>
 
@@ -141,6 +151,7 @@ defmodule KhenesWeb.PostComponents do
 
   defp kind_label(%{kind: :audio, gathering_id: id}) when id != nil, do: "Recorded live, "
   defp kind_label(%{kind: :audio}), do: "Recording, "
+  defp kind_label(%{kind: :gathering}), do: "Planned a Gathering, "
   defp kind_label(_post), do: ""
 
   @doc "What people wrote, with its line breaks, and links that can be followed."
@@ -337,6 +348,7 @@ defmodule KhenesWeb.PostComponents do
 
   @doc "A post in a few words, for a page title or a shared link."
   def headline(%{kind: :audio} = post), do: title(post)
+  def headline(%{kind: :gathering, gathering: %{title: title}}), do: shorten(title)
   def headline(%{title: title}) when title not in [nil, ""], do: shorten(title)
   def headline(%{kind: :tiding, body: body}), do: shorten(body)
 

@@ -33,20 +33,36 @@ class FakeAudio extends EventTarget {
 
 function setup(options = {}) {
   const audio = new FakeAudio()
+  const clock = {now: 1000}
+  const phone = {locked: false}
   const stream = {
-    attached: null, live: 0, resting: false,
+    attached: null, live: 0, resting: false, watching: null,
     attach(_audio, src, {onReady, onFail}) { Object.assign(this, {attached: src, ready: onReady, fail: onFail}) },
     rest() { this.resting = true },
     wake() { this.resting = false },
     detach() { this.attached = null },
     edge() { return this.live },
+    watch(src, how) {
+      this.watching = {src, ...how}
+      return () => (this.watching = null)
+    },
   }
   const kept = {value: options.saved ?? null}
   const store = {get: () => kept.value, set: value => (kept.value = value)}
-  const player = createPlayer({audio, stream, store, now: () => 1000, ...options})
+  const player = createPlayer({
+    audio, stream, store, now: () => clock.now, tone: () => "/tone", locked: () => phone.locked, ...options,
+  })
   const reports = []
   player.on("progress", ({track, position, heard}) => reports.push([track.id, position, heard]))
-  return {audio, stream, player, reports, kept}
+  // Lets seconds go by, with or without sound arriving.
+  const pass = (seconds, sound = false) => {
+    for (let s = 0; s < seconds; s++) {
+      clock.now += 1000
+      if (sound) audio.hear(1)
+      player.beat()
+    }
+  }
+  return {audio, stream, player, reports, kept, clock, phone, pass}
 }
 
 const post = (id, more = {}) => ({id, kind: "post", src: `/${id}.m4a`, duration: 100, ...more})
@@ -177,8 +193,6 @@ test("a room plays live: no seeking, no speed, and a way back to now", async () 
   await player.catchUp()
   assert.equal(audio.currentTime, 40)
   assert.equal(player.state.behind, 0)
-  stream.fail()
-  assert.equal(player.state.status, "failed")
 })
 
 test("a paused room stops downloading and picks up at what is said now", async () => {
@@ -272,4 +286,165 @@ test("a room ending does not touch a recording", async () => {
   player.wrapUp()
   assert.equal(player.state.over, false)
   assert.equal(player.state.status, "playing")
+})
+
+// ── Never silent, or a locked phone puts the page to sleep ───────────
+
+const live = async setup => {
+  await setup.player.play(room)
+  setup.stream.ready()
+  setup.pass(30, true)
+  return setup
+}
+
+test("someone who comes early hears the tone, and then the room, without touching anything", async () => {
+  const {audio, stream, player, reports, pass} = setup()
+  await player.play({...room, waiting: true})
+  assert.equal(audio.src, "/tone")
+  assert.equal(audio.loop, true)
+  assert.equal(player.state.hold, "start")
+  assert.equal(player.state.status, "playing")
+  assert.equal(stream.watching.moving, false, "any sound at all is the beginning")
+  pass(600, true)
+  assert.deepEqual(reports, [], "the tone is not listening")
+
+  stream.watching.onAir()
+  assert.equal(player.state.hold, null)
+  assert.equal(audio.loop, false)
+  assert.equal(stream.attached, "/live.m3u8")
+  assert.equal(stream.watching, null)
+  assert.equal(audio.paused, false)
+})
+
+test("a tunnel: the tone takes over, and gives way when there is something new", async () => {
+  const {audio, stream, player, pass} = await live(setup())
+  pass(12)
+  assert.equal(player.state.hold, null, "a short gap is waited out in place")
+  pass(1)
+  assert.equal(player.state.hold, "line")
+  assert.equal(audio.src, "/tone")
+  assert.equal(audio.paused, false)
+  assert.equal(stream.attached, null)
+  assert.equal(stream.watching.moving, true, "an old playlist is not a room that is back")
+
+  pass(1800)
+  assert.equal(player.state.hold, "line", "half an hour later it is still waiting")
+  stream.watching.onAir()
+  stream.ready()
+  pass(5, true)
+  assert.equal(player.state.hold, null)
+  assert.equal(player.state.status, "playing")
+})
+
+test("a locked phone falls asleep sooner, so the tone comes sooner", async () => {
+  const {phone, player, pass} = await live(setup())
+  phone.locked = true
+  pass(6)
+  assert.equal(player.state.hold, "line")
+})
+
+test("a stream that gives up is not the end of listening", async () => {
+  const {stream, player} = await live(setup())
+  stream.fail()
+  assert.equal(player.state.hold, "line")
+  assert.equal(player.state.status, "playing")
+})
+
+test("a slow connection gets more time every time, and a good one starts afresh", async () => {
+  const {stream, player, pass} = setup()
+  await player.play(room)
+  const silent = () => {
+    let seconds = 0
+    while (!player.state.hold && seconds < 200) pass(1), seconds++
+    return seconds
+  }
+  const back = () => (stream.watching.onAir(), stream.ready())
+  const waits = [silent(), (back(), silent()), (back(), silent()), (back(), silent())]
+  assert.deepEqual(waits, [13, 25, 49, 61])
+  back()
+  pass(30, true)
+  assert.equal(silent(), 13)
+})
+
+test("pausing ends the waiting, and playing goes on with it", async () => {
+  const {stream, player} = setup()
+  await player.play({...room, waiting: true})
+  player.pause()
+  assert.equal(stream.watching, null)
+  assert.equal(player.state.status, "paused")
+  await player.play()
+  assert.equal(player.state.hold, "start")
+  assert.ok(stream.watching)
+})
+
+test("a paused room is left alone, however long it is silent", async () => {
+  const {player, pass} = await live(setup())
+  player.pause()
+  pass(300)
+  assert.equal(player.state.hold, null)
+  assert.equal(player.state.status, "paused")
+})
+
+test("after a long pause the room is tuned in afresh, after a short one it goes on", async () => {
+  const {clock, stream, player} = await live(setup())
+  stream.attach = (_audio, src) => (stream.attached = `${src} again`)
+  player.pause()
+  clock.now += 20_000
+  await player.play()
+  assert.equal(stream.attached, "/live.m3u8")
+  player.pause()
+  clock.now += 40_000
+  await player.play()
+  assert.equal(stream.attached, "/live.m3u8 again")
+})
+
+test("a phone call is not a pause: afterwards the room goes on", async () => {
+  const {audio, player} = await live(setup())
+  audio.pause() // the phone did this
+  assert.equal(player.state.status, "paused")
+  assert.equal(await player.resume(), true)
+  assert.equal(player.state.status, "playing")
+
+  player.pause() // the person did this
+  assert.equal(await player.resume(), false)
+  assert.equal(player.state.status, "paused")
+})
+
+test("a room that is called off, or ends while the line is down, closes", async () => {
+  const {stream, player, pass} = setup()
+  await player.play({...room, waiting: true})
+  player.wrapUp()
+  assert.equal(player.state.track, null)
+  assert.equal(stream.watching, null)
+
+  await player.play(room)
+  pass(13)
+  stream.watching.onOver()
+  assert.equal(player.state.track, null)
+})
+
+test("last words that never arrive do not start the tone", async () => {
+  const {player, pass} = await live(setup())
+  player.wrapUp()
+  pass(13)
+  assert.equal(player.state.track, null)
+})
+
+test("nobody comes: after three hours it stops", async () => {
+  const {player, clock} = setup()
+  await player.play({...room, waiting: true})
+  clock.now += 3 * 60 * 60 * 1000 + 1000
+  player.beat()
+  assert.equal(player.state.status, "failed")
+  assert.equal(player.state.hold, null)
+})
+
+test("a recording after a room does not loop", async () => {
+  const {audio, stream, player} = setup()
+  await player.play({...room, waiting: true})
+  await player.play(post("a"))
+  assert.equal(audio.loop, false)
+  assert.equal(audio.src, "/a.m4a")
+  assert.equal(stream.watching, null)
+  assert.equal(player.state.hold, null)
 })

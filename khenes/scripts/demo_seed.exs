@@ -238,4 +238,40 @@ for {who, body} <- [
     do: {:ok, _} = Posts.add_comment(who.id, mine.id, body)
 
 File.rm_rf!(tmp)
+# What people have planned, from the next hour to next week.
+plan = fn who, title, minutes, fields ->
+  # Lagos is an hour ahead of UTC. On the quarter, as people plan.
+  at = DateTime.utc_now(:second) |> DateTime.add(minutes + 60, :minute) |> DateTime.to_naive()
+  at = %{at | minute: div(at.minute, 15) * 15, second: 0}
+
+  {:ok, gathering} =
+    Khenes.Plans.plan(
+      who.id,
+      Map.merge(
+        %{
+          "title" => title,
+          "local_time" => NaiveDateTime.to_iso8601(at),
+          "time_zone" => "Africa/Lagos"
+        },
+        fields
+      )
+    )
+
+  gathering
+end
+
+circle =
+  plan.(ada, "Saturday story circle", 3 * 24 * 60, %{
+    "repeats" => "weekly",
+    "note" =>
+      "Three stories from the old market road, and one of yours. Bring something warm to drink."
+  })
+
+market = plan.(mira, "How the market sounded in 1962", 55, %{"note" => "With my aunt Hadiza, 84."})
+plan.(tunde, "Drum and verse, late", 26 * 60, %{})
+plan.(folake, "Choir rehearsal, open to all", 6 * 24 * 60, %{"repeats" => "weekly"})
+
+for person <- [tunde, mira, zainab], do: :ok = Khenes.Plans.remind(circle.id, {:user, person.id})
+for person <- [ada, kwame], do: :ok = Khenes.Plans.remind(market.id, {:user, person.id})
+
 IO.puts("seeded: sign in as ada@example.com / demo-password-123")

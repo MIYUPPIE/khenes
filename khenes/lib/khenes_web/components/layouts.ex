@@ -119,6 +119,13 @@ defmodule KhenesWeb.Layouts do
             <.link navigate={~p"/feed"} class="hover:text-ink">Feed</.link>
             <button
               type="button"
+              data-install
+              class="if-installable cursor-pointer hover:text-ink"
+            >
+              Install the app
+            </button>
+            <button
+              type="button"
               data-dialog-open="shortcuts"
               class="hidden md:inline cursor-pointer hover:text-ink"
             >
@@ -234,6 +241,9 @@ defmodule KhenesWeb.Layouts do
             class="switch"
           />
         </label>
+        <button type="button" data-install data-menu-close class="menu-item if-installable">
+          <.icon name="hero-arrow-down-on-square" class="size-4.5 text-ink-3" /> Install Khenes
+        </button>
         <button
           type="button"
           data-dialog-open="shortcuts"

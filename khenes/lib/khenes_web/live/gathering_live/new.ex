@@ -2,10 +2,14 @@ defmodule KhenesWeb.GatheringLive.New do
   @moduledoc """
   Going live, as three screens on one page:
 
-    * `:setup`: name the Gathering and see what people will see.
+    * `:setup`: name the Gathering and see what people will see. Or plan it for
+      later (`?when=later`), or change one that is planned (`?plan=<id>&edit=1`).
     * `:studio`: check your sound, go on the air, run the room. The panels are
       in `KhenesWeb.StudioComponents`.
     * `:summary`: how it went, and where the recording is.
+
+  `?plan=<id>` opens the studio of a planned one. That is where the reminder the
+  host gets leads.
 
   Anyone with a room already open lands straight in its studio. An encoder like
   OBS is connected to the server and not to this page, so a host who reloads
@@ -26,25 +30,38 @@ defmodule KhenesWeb.GatheringLive.New do
   import KhenesWeb.StudioComponents
 
   alias Khenes.Gatherings
-  alias Khenes.{Media, Posts, Social}
+  alias Khenes.Gatherings.{Clock, Gathering}
+  alias Khenes.{Media, Plans, Posts, Social}
   alias Khenes.Media.Audio.Presets
   alias Khenes.Media.{AudioEffects, GatheringPipeline, Transcription}
-  alias KhenesWeb.{BroadcastChannel, Visitor}
+  alias KhenesWeb.{BroadcastChannel, ComingUp, Visitor}
   alias KhenesWeb.GatheringLive.Room
 
   @impl true
-  def mount(_params, session, socket) do
+  def mount(params, session, socket) do
     scope = socket.assigns.current_scope
 
     socket =
       assign(socket,
         user: scope.user,
         host: Visitor.person(scope, session),
-        clingers: Social.clinger_count(scope.user.id)
+        clingers: Social.clinger_count(scope.user.id),
+        zone: zone(socket),
+        planning: nil
       )
 
+    active = Gatherings.get_active_for_user(scope.user.id)
+    plan = mine(params["plan"], scope.user)
+
     cond do
-      gathering = Gatherings.get_active_for_user(scope.user.id) ->
+      # Being on the air comes before anything that is planned.
+      plan && params["edit"] && Gathering.planned?(plan) ->
+        {:ok, plan_form(socket, plan)}
+
+      plan && plan.status in [:scheduled, :missed] && !(active && active.status == :live) ->
+        {:ok, open_plan(socket, plan)}
+
+      gathering = active ->
         # The server may have gone down under it. Then it is over, and they see
         # how it went.
         if connected?(socket) and GatheringPipeline.end_if_abandoned(gathering),
@@ -55,7 +72,27 @@ defmodule KhenesWeb.GatheringLive.New do
         {:ok, look_back(socket, gathering)}
 
       true ->
-        {:ok, setup(socket, "")}
+        {:ok, setup(socket, "", params["when"] == "later")}
+    end
+  end
+
+  # Where this browser's clock is. The first drawing of the page does not know.
+  defp zone(socket), do: (connected?(socket) && get_connect_params(socket)["time_zone"]) || "UTC"
+
+  defp mine(nil, _user), do: nil
+
+  defp mine(id, user) do
+    case Gatherings.get(id) do
+      %{user_id: user_id} = gathering when user_id == user.id -> gathering
+      _ -> nil
+    end
+  end
+
+  defp open_plan(socket, plan) do
+    with true <- connected?(socket), {:ok, opened} <- Plans.open_studio(plan) do
+      studio(socket, opened)
+    else
+      _ -> studio(socket, plan)
     end
   end
 
@@ -81,15 +118,40 @@ defmodule KhenesWeb.GatheringLive.New do
 
   # ── The three screens ─────────────────────────────────────────────────
 
-  defp setup(socket, title) do
+  defp setup(socket, title, later? \\ false) do
+    user = socket.assigns.user
+
     socket
     |> assign(
       screen: :setup,
-      page_title: "Go live",
+      page_title: if(later?, do: "Plan a Gathering", else: "Go live"),
       gathering: nil,
-      history: Gatherings.history(socket.assigns.user.id)
+      later?: later?,
+      planning: nil,
+      plans: ComingUp.plans({:host, user.id}, user.id, 20),
+      history: Gatherings.history(user.id)
     )
     |> put_title(title)
+  end
+
+  # The same screen for one that is planned already. Its time is shown on the
+  # clock it was planned on, wherever its host is now.
+  defp plan_form(socket, plan) do
+    fields = %{
+      "title" => plan.title,
+      "note" => plan.note,
+      "local_time" => plan.local_time,
+      "repeats" => plan.repeats && to_string(plan.repeats)
+    }
+
+    socket
+    |> setup(plan.title, true)
+    |> assign(
+      page_title: "Change #{plan.title}",
+      planning: plan,
+      zone: plan.time_zone,
+      form: to_form(fields, as: :gathering)
+    )
   end
 
   defp studio(socket, gathering) do
@@ -142,11 +204,37 @@ defmodule KhenesWeb.GatheringLive.New do
   # ── What the host does ────────────────────────────────────────────────
 
   @impl true
-  def handle_event("preview", %{"gathering" => %{"title" => title}}, socket),
-    do: {:noreply, put_title(socket, title)}
+  def handle_event("preview", %{"gathering" => fields}, socket),
+    do: {:noreply, assign(socket, :form, to_form(fields, as: :gathering))}
+
+  def handle_event("when", %{"later" => later}, socket) do
+    later? = later == "true"
+    title = if later?, do: "Plan a Gathering", else: "Go live"
+    {:noreply, assign(socket, later?: later?, page_title: title)}
+  end
 
   def handle_event("use_title", %{"title" => title}, socket),
     do: {:noreply, put_title(socket, title)}
+
+  def handle_event("create", %{"gathering" => fields}, %{assigns: %{later?: true}} = socket) do
+    %{user: user, planning: planning, zone: zone, clingers: clingers} = socket.assigns
+    fields = Map.put(fields, "time_zone", zone)
+
+    case if(planning, do: Plans.update(planning, fields), else: Plans.plan(user.id, fields)) do
+      {:ok, gathering} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, planned(planning, clingers))
+         |> push_navigate(to: ~p"/gatherings/#{gathering.id}")}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign(socket, :form, to_form(%{changeset | action: :insert}, as: :gathering))}
+
+      # It started, or was called off from another tab.
+      {:error, :used} ->
+        {:noreply, push_navigate(socket, to: ~p"/gatherings/#{planning.id}")}
+    end
+  end
 
   def handle_event("create", %{"gathering" => %{"title" => title}}, socket) do
     case Gatherings.create_gathering(socket.assigns.user.id, %{"title" => String.trim(title)}) do
@@ -166,6 +254,14 @@ defmodule KhenesWeb.GatheringLive.New do
       # A title is not something to argue about while on the air: keep the old one.
       {:error, _changeset} -> {:noreply, put_gathering(socket, gathering)}
     end
+  end
+
+  # What was announced is not thrown away by leaving the studio.
+  def handle_event("discard", _params, %{assigns: %{gathering: %{scheduled_for: at}}} = socket)
+      when at != nil do
+    gathering = socket.assigns.gathering
+    Plans.close_studio(gathering)
+    {:noreply, push_navigate(socket, to: ~p"/gatherings/#{gathering.id}")}
   end
 
   def handle_event("discard", _params, socket) do
@@ -206,6 +302,11 @@ defmodule KhenesWeb.GatheringLive.New do
     Transcription.set_enabled(socket.assigns.gathering.id, on?)
     {:noreply, assign(socket, :captions?, on?)}
   end
+
+  defp planned(nil, 0), do: "It's planned. Share the link so that people know."
+  defp planned(nil, 1), do: "It's planned, and the person who clings to you is told."
+  defp planned(nil, n), do: "It's planned, and the #{n} people who cling to you are told."
+  defp planned(_changed, _n), do: "It's changed."
 
   defp change_sound(socket, changes) do
     %{gathering: gathering, user: user} = socket.assigns
@@ -260,13 +361,49 @@ defmodule KhenesWeb.GatheringLive.New do
     ~H"""
     <div id="setup" class="grid lg:grid-cols-[minmax(0,1fr)_19rem] gap-x-16 gap-y-12">
       <div>
-        <h1 class="heading">Go live</h1>
+        <section
+          :if={@plans != [] and !@planning}
+          id="plans"
+          class="mb-12"
+          aria-labelledby="plans-title"
+        >
+          <h2 id="plans-title" class="heading pb-3">You have planned</h2>
+          <div class="rows">
+            <.plan_row :for={plan <- @plans} plan={plan} viewer={@user} by?={false} />
+          </div>
+        </section>
+
+        <h1 class="heading">{@page_title}</h1>
+        <div
+          :if={!@planning}
+          class="mt-5 grid grid-cols-2 gap-2 max-w-md"
+          role="group"
+          aria-label="When"
+        >
+          <button
+            :for={
+              {later, name, what} <- [
+                {false, "Now", "Straight to the studio"},
+                {true, "Later", "People know, and get reminded"}
+              ]
+            }
+            type="button"
+            id={if later, do: "when-later", else: "when-now"}
+            phx-click="when"
+            phx-value-later={to_string(later)}
+            aria-pressed={to_string(@later? == later)}
+            class="choice"
+          >
+            <span class="font-semibold">{name}</span>
+            <span class="meta">{what}</span>
+          </button>
+        </div>
         <.form
           for={@form}
           id="new-gathering"
           phx-change="preview"
           phx-submit="create"
-          class="mt-8 sm:mt-12"
+          class="mt-8"
         >
           <.input
             field={@form[:title]}
@@ -278,15 +415,70 @@ defmodule KhenesWeb.GatheringLive.New do
             autofocus
             required
           />
+          <div :if={@later?} id="later" class="mt-8 grid sm:grid-cols-2 gap-x-6 gap-y-6 items-start">
+            <div>
+              <.input
+                field={@form[:local_time]}
+                type="datetime-local"
+                label="When does it start?"
+                data-not-before-now
+                required
+              />
+              <p id="zone" class="meta mt-1.5">
+                {Clock.place(@zone)} time. Everyone sees it on their own clock.
+              </p>
+            </div>
+            <.input
+              field={@form[:repeats]}
+              type="select"
+              label="Does it come back?"
+              options={[{"Just this once", ""} | Enum.map(Clock.repeats(), &{repeats(&1), &1})]}
+            />
+            <div class="sm:col-span-2">
+              <.input
+                field={@form[:note]}
+                type="textarea"
+                label="What is it about?"
+                placeholder="Who is speaking, what to bring, where to read along"
+                maxlength="1000"
+                rows="4"
+              />
+            </div>
+          </div>
           <div class="mt-10 flex flex-wrap items-center gap-x-5 gap-y-3">
-            <button type="submit" class="btn btn-primary btn-lg" phx-disable-with="Opening…">
+            <button
+              :if={!@later?}
+              type="submit"
+              class="btn btn-primary btn-lg"
+              phx-disable-with="Opening…"
+            >
               Open the studio
             </button>
-            <p class="meta">Next you check your sound. Nobody hears you until you go live.</p>
+            <button
+              :if={@later?}
+              type="submit"
+              class="btn btn-primary btn-lg"
+              phx-disable-with="Saving…"
+            >
+              {if @planning, do: "Save the changes", else: "Plan it"}
+            </button>
+            <.link :if={@planning} navigate={~p"/gatherings/#{@planning.id}"} class="btn btn-quiet">
+              Leave it as it was
+            </.link>
+            <p :if={!@planning} class="meta">
+              {if @later?,
+                do: "It goes in the feed right away. You get a reminder 15 minutes before.",
+                else: "Next you check your sound. Nobody hears you until you go live."}
+            </p>
           </div>
         </.form>
 
-        <section :if={@history != []} id="history" class="mt-14" aria-labelledby="history-title">
+        <section
+          :if={@history != [] and !@planning}
+          id="history"
+          class="mt-14"
+          aria-labelledby="history-title"
+        >
           <h2 id="history-title" class="heading">Your last Gatherings</h2>
           <ul class="mt-3 border-t border-rule">
             <li
@@ -320,7 +512,8 @@ defmodule KhenesWeb.GatheringLive.New do
       <aside>
         <h2 class="label">What your people will see</h2>
         <div id="preview" class="panel">
-          <span class="live">Live</span>
+          <span :if={!@later?} class="live">Live</span>
+          <span :if={@later?} class="text-xs font-semibold text-ink-2">Coming up</span>
           <p class={["heading mt-1.5 break-words", blank?(@form) && "text-ink-3"]}>
             {if blank?(@form), do: "Your title", else: @form[:title].value}
           </p>
@@ -329,12 +522,15 @@ defmodule KhenesWeb.GatheringLive.New do
             <span class="truncate">{@host.name}</span>
           </div>
         </div>
-        <p id="reach" class="mt-4 text-sm leading-relaxed text-ink-2">
+        <p :if={@planning} id="told" class="mt-4 text-sm leading-relaxed text-ink-2">
+          If you move it, whoever asked to be reminded is told the new time.
+        </p>
+        <p :if={!@planning} id="reach" class="mt-4 text-sm leading-relaxed text-ink-2">
           <%= if @clingers > 0 do %>
             <strong class="text-ink">{@clingers} {plural(@clingers, "person", "people")}</strong>
             {if @clingers == 1, do: "clings", else: "cling"} to you. {if @clingers == 1,
               do: "They get",
-              else: "Each gets"} a notification the moment you go live.
+              else: "Each gets"} a notification {if @later?, do: "now, and another"} the moment you go live.
           <% else %>
             Nobody clings to you yet, so share the link once you're in the studio. Anyone can listen
             from it, without an account.

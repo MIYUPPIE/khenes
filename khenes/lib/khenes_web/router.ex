@@ -23,12 +23,16 @@ defmodule KhenesWeb.Router do
 
     get "/", PageController, :home
     get "/gatherings/:id/transcript.srt", TranscriptController, :srt
+    get "/gatherings/:id/calendar.ics", CalendarController, :ics
   end
 
-  # Other scopes may use custom stacks.
-  # scope "/api", KhenesWeb do
-  #   pipe_through :api
-  # end
+  # The service worker has no page, so it has no CSRF token either. JSON only:
+  # another site cannot send that here without this one's permission.
+  scope "/push", KhenesWeb do
+    pipe_through :api
+
+    post "/renew", PushController, :renew
+  end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
   if Application.compile_env(:khenes, :dev_routes) do

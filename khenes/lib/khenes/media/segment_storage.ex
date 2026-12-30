@@ -9,7 +9,9 @@ defmodule Khenes.Media.SegmentStorage do
     2. if it's a media segment, insert a `gathering_segments` row with a
        monotonically increasing sequence number,
     3. broadcast the new head sequence on PubSub,
-    4. write down how many people have listened and reacted so far, so that
+    4. when the playlist grows, write the end of it as `live.m3u8`, which is what
+       listeners load (see `Khenes.Media.LivePlaylist`),
+    5. write down how many people have listened and reacted so far, so that
        a server that goes down takes no more than a few seconds of it along.
 
   A listener pressing "Record" just snapshots the current head sequence.
@@ -22,6 +24,7 @@ defmodule Khenes.Media.SegmentStorage do
   defstruct @enforce_keys ++ [seq: 0, tally: nil]
 
   alias Khenes.{Gatherings, Media, Rooms}
+  alias Khenes.Media.LivePlaylist
 
   @impl true
   def init(%__MODULE__{} = config), do: config
@@ -61,7 +64,18 @@ defmodule Khenes.Media.SegmentStorage do
 
   # Manifests (.m3u8) are text-mode and rewritten constantly.
   def store(_parent_id, name, contents, _metadata, %{mode: :text}, state) do
-    with :ok <- File.write(Path.join(state.directory, name), contents), do: {:ok, state}
+    with :ok <- write_whole(Path.join(state.directory, name), contents),
+         :ok <- write_live(state.directory, LivePlaylist.window(contents)),
+         do: {:ok, state}
+  end
+
+  defp write_live(_directory, nil), do: :ok
+  defp write_live(directory, live), do: write_whole(Path.join(directory, "live.m3u8"), live)
+
+  # A playlist is read while it is being replaced. Moving it into place means
+  # nobody ever gets half of one, which a phone would take for a broken stream.
+  defp write_whole(path, contents) do
+    with :ok <- File.write(path <> ".new", contents), do: File.rename(path <> ".new", path)
   end
 
   defp keep_tally(%{gathering_id: id, tally: before} = state) do

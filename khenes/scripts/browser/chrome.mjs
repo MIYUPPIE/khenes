@@ -7,12 +7,13 @@ import {join} from "node:path"
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms))
 
-export async function launch({flags = []} = {}) {
+// `background` leaves Chrome's rules for hidden pages on, to test under them.
+export async function launch({flags = [], background = false} = {}) {
   const profile = mkdtempSync(join(tmpdir(), "khenes-chrome-"))
   const child = spawn(process.env.CHROME ?? "/usr/bin/google-chrome", [
     "--headless=new", "--remote-debugging-port=0", "--no-first-run", "--hide-scrollbars",
-    "--mute-audio", "--disable-background-timer-throttling",
-    "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
+    ...(background ? [] : ["--mute-audio", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required"]),
     "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
     `--user-data-dir=${profile}`, ...flags, "about:blank",
   ])
@@ -52,6 +53,9 @@ export async function launch({flags = []} = {}) {
       const {browserContextId} = await send("Target.createBrowserContext")
       return {page: opts => openPage(send, sessions, browserContextId, opts)}
     },
+    // The one the browser itself belongs to. Only this one can be sent push
+    // messages: to Chrome the others are private windows.
+    owner: {page: opts => openPage(send, sessions, undefined, opts)},
     async close() {
       ws.close()
       const gone = new Promise(r => child.on("exit", r))
@@ -62,15 +66,18 @@ export async function launch({flags = []} = {}) {
   }
 }
 
-async function openPage(send, sessions, browserContextId, {width = 1280, height = 800, scheme = "light"} = {}) {
+async function openPage(send, sessions, browserContextId, {width = 1280, height = 800, scheme = "light", dense = 1} = {}) {
   const {targetId} = await send("Target.createTarget", {url: "about:blank", browserContextId, newWindow: true})
   const {sessionId} = await send("Target.attachToTarget", {targetId, flatten: true})
   const call = (method, params) => send(method, params, sessionId)
   const phone = width < 600
   const errors = []
+  const mine = target => !browserContextId || target.browserContextId === browserContextId
   const page = {errors, dialogs: [], acceptDialogs: true, label: ""}
 
+  const heard = {}
   sessions.set(sessionId, ({method, params}) => {
+    heard[method]?.(params)
     const at = page.label ? `${page.label}: ` : ""
     if (method === "Runtime.exceptionThrown") errors.push(at + (params.exceptionDetails.exception?.description ?? params.exceptionDetails.text))
     if (method === "Runtime.consoleAPICalled" && params.type === "error") errors.push(at + params.args.map(a => a.value ?? a.description).join(" "))
@@ -81,7 +88,7 @@ async function openPage(send, sessions, browserContextId, {width = 1280, height 
     }
   })
 
-  const size = h => call("Emulation.setDeviceMetricsOverride", {width, height: h, deviceScaleFactor: 1, mobile: phone})
+  const size = h => call("Emulation.setDeviceMetricsOverride", {width, height: h, deviceScaleFactor: dense, mobile: phone})
   for (const domain of ["Page", "Runtime", "Log"]) await call(`${domain}.enable`)
   await size(height)
   await call("Emulation.setFocusEmulationEnabled", {enabled: true})
@@ -90,6 +97,73 @@ async function openPage(send, sessions, browserContextId, {width = 1280, height 
 
   return Object.assign(page, {
     call,
+
+    // Another tab in front of it: the page is hidden, as with a locked screen.
+    async hide() {
+      await call("Emulation.setFocusEmulationEnabled", {enabled: false})
+      const {windowId} = await send("Browser.getWindowForTarget", {targetId})
+      await send("Browser.setWindowBounds", {windowId, bounds: {windowState: "minimized"}})
+      await page.until("document.hidden", "the page to be hidden", 5000)
+    },
+    async show() {
+      const {windowId} = await send("Browser.getWindowForTarget", {targetId})
+      await send("Browser.setWindowBounds", {windowId, bounds: {windowState: "normal"}})
+      await call("Emulation.setFocusEmulationEnabled", {enabled: true})
+      await page.until("!document.hidden", "the page to be seen again", 5000)
+    },
+
+    // The browser's own settings for this person.
+    browser: (method, params) => send(method, {...params, browserContextId}),
+
+    // Takes the connection away from the page and from its service worker.
+    async network(on) {
+      const conditions = {offline: !on, latency: 0, downloadThroughput: -1, uploadThroughput: -1}
+      const {targetInfos} = await send("Target.getTargets")
+      const workers = targetInfos.filter(t => t.type === "service_worker" && mine(t))
+      await call("Network.enable")
+      await call("Network.emulateNetworkConditions", conditions)
+      for (const {targetId: id} of workers) {
+        const {sessionId: at} = await send("Target.attachToTarget", {targetId: id, flatten: true})
+        await send("Network.enable", {}, at)
+        await send("Network.emulateNetworkConditions", conditions, at)
+      }
+    },
+
+    // The service worker behind the page, to look into and to wait for.
+    async worker() {
+      const {targetInfos} = await send("Target.getTargets")
+      const {targetId: id} = targetInfos.find(t => t.type === "service_worker" && mine(t))
+      const {sessionId: at} = await send("Target.attachToTarget", {targetId: id, flatten: true})
+      const run = async expression => {
+        const {result, exceptionDetails} = await send("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true}, at)
+        if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+        return result.value
+      }
+      return {
+        eval: run,
+        async until(expression, timeout = 5000) {
+          const end = Date.now() + timeout
+          for (;;) {
+            const value = await run(expression)
+            if (value) return value
+            if (Date.now() > end) throw new Error(`service worker: timed out waiting for ${expression}`)
+            await sleep(50)
+          }
+        },
+      }
+    },
+
+    // What the browser does when its push service has a message.
+    async push(origin, data) {
+      const registration = new Promise(resolve => {
+        heard["ServiceWorker.workerRegistrationUpdated"] = ({registrations}) => {
+          const mine = registrations.find(r => !r.isDeleted && r.scopeURL.startsWith(origin))
+          if (mine) resolve(mine.registrationId)
+        }
+      })
+      await call("ServiceWorker.enable")
+      await call("ServiceWorker.deliverPushMessage", {origin, registrationId: await registration, data})
+    },
 
     async eval(expression) {
       const {result, exceptionDetails} = await call("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true, userGesture: true})
