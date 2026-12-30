@@ -1,4 +1,4 @@
-defmodule Agora.Media.SegmentStorage do
+defmodule Khenes.Media.SegmentStorage do
   @moduledoc """
   Custom storage backend for Membrane's HLS sink.
 
@@ -19,7 +19,7 @@ defmodule Agora.Media.SegmentStorage do
   @enforce_keys [:gathering_id, :directory]
   defstruct @enforce_keys ++ [seq: 0]
 
-  alias Agora.Media
+  alias Khenes.Media
 
   @impl true
   def init(%__MODULE__{} = config), do: config
@@ -43,7 +43,7 @@ defmodule Agora.Media.SegmentStorage do
       })
 
       Phoenix.PubSub.broadcast(
-        Agora.PubSub,
+        Khenes.PubSub,
         "gathering:#{state.gathering_id}:segments",
         {:segment, seq}
       )

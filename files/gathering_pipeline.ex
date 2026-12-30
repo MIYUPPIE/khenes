@@ -1,9 +1,9 @@
-defmodule Agora.Media.GatheringPipeline do
+defmodule Khenes.Media.GatheringPipeline do
   @moduledoc """
   One supervised Membrane pipeline per live Gathering.
 
   Flow:  RTMP ingest (OBS / mobile encoder) -> demux -> AAC audio
-         -> HLS packager -> Agora.Media.SegmentStorage (disk + DB + PubSub)
+         -> HLS packager -> Khenes.Media.SegmentStorage (disk + DB + PubSub)
 
   Design decisions:
 
@@ -36,7 +36,7 @@ defmodule Agora.Media.GatheringPipeline do
   # ── Public API ────────────────────────────────────────────────────────
 
   @doc """
-  Started by Agora.Media.GatheringSupervisor when a broadcaster's RTMP
+  Started by Khenes.Media.GatheringSupervisor when a broadcaster's RTMP
   client connects and the stream key is validated.
   """
   def start_link(opts) do
@@ -46,7 +46,7 @@ defmodule Agora.Media.GatheringPipeline do
   end
 
   def via_tuple(gathering_id),
-    do: {:via, Registry, {Agora.Media.GatheringRegistry, gathering_id}}
+    do: {:via, Registry, {Khenes.Media.GatheringRegistry, gathering_id}}
 
   # ── Pipeline ──────────────────────────────────────────────────────────
 
@@ -55,12 +55,12 @@ defmodule Agora.Media.GatheringPipeline do
     gathering_id = Keyword.fetch!(opts, :gathering_id)
     client_ref = Keyword.fetch!(opts, :client_ref)
 
-    output_dir = Agora.Media.segment_dir(gathering_id)
+    output_dir = Khenes.Media.segment_dir(gathering_id)
     File.mkdir_p!(output_dir)
 
     spec = [
       # 1. RTMP ingest. `client_ref` comes from Membrane.RTMPServer's
-      #    handle_new_client callback (see Agora.Media.RTMPEndpoint).
+      #    handle_new_client callback (see Khenes.Media.RTMPEndpoint).
       child(:source, %Membrane.RTMP.SourceBin{client_ref: client_ref}),
 
       # 2. HLS sink writing through our custom storage module.
@@ -69,7 +69,7 @@ defmodule Agora.Media.GatheringPipeline do
         manifest_module: Membrane.HTTPAdaptiveStream.HLS,
         target_window_duration: :infinity,
         persist?: true,
-        storage: %Agora.Media.SegmentStorage{
+        storage: %Khenes.Media.SegmentStorage{
           gathering_id: gathering_id,
           directory: output_dir
         }
@@ -92,10 +92,10 @@ defmodule Agora.Media.GatheringPipeline do
     state = %{gathering_id: gathering_id, started_at: DateTime.utc_now()}
 
     # Flip the Gathering live in the DB and tell every Clinger's feed.
-    Agora.Gatherings.mark_live!(gathering_id)
+    Khenes.Gatherings.mark_live!(gathering_id)
 
     Phoenix.PubSub.broadcast(
-      Agora.PubSub,
+      Khenes.PubSub,
       "gathering:#{gathering_id}",
       {:gathering_live, gathering_id}
     )
@@ -106,10 +106,10 @@ defmodule Agora.Media.GatheringPipeline do
   # Broadcaster disconnected / ended the Gathering.
   @impl true
   def handle_element_end_of_stream(:hls, _pad, _ctx, state) do
-    Agora.Gatherings.mark_ended!(state.gathering_id)
+    Khenes.Gatherings.mark_ended!(state.gathering_id)
 
     Phoenix.PubSub.broadcast(
-      Agora.PubSub,
+      Khenes.PubSub,
       "gathering:#{state.gathering_id}",
       {:gathering_ended, state.gathering_id}
     )
@@ -117,7 +117,7 @@ defmodule Agora.Media.GatheringPipeline do
     # Archive job: uploads the full segment set to R2 and creates the
     # replay Post on the broadcaster's profile.
     %{gathering_id: state.gathering_id}
-    |> Agora.Workers.ArchiveGathering.new()
+    |> Khenes.Workers.ArchiveGathering.new()
     |> Oban.insert()
 
     {[terminate: :normal], state}

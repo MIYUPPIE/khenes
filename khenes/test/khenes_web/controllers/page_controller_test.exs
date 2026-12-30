@@ -1,0 +1,21 @@
+defmodule KhenesWeb.PageControllerTest do
+  use KhenesWeb.ConnCase
+
+  test "GET / shows the public landing page when signed out", %{conn: conn} do
+    conn = get(conn, ~p"/")
+    assert html_response(conn, 200) =~ "KHENES"
+    assert html_response(conn, 200) =~ ~p"/users/register"
+    assert html_response(conn, 200) =~ ~p"/users/log-in"
+  end
+
+  test "GET / redirects to the feed when signed in", %{conn: conn} do
+    user = Khenes.AccountsFixtures.user_fixture()
+
+    conn =
+      conn
+      |> log_in_user(user)
+      |> get(~p"/")
+
+    assert redirected_to(conn) == ~p"/feed"
+  end
+end

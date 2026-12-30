@@ -1,4 +1,4 @@
-defmodule AgoraWeb.GatheringLive do
+defmodule KhenesWeb.GatheringLive do
   @moduledoc """
   Listener view of a live Gathering: HLS player, live listener count via
   Presence, and the Record → Stop → Download flow.
@@ -7,10 +7,10 @@ defmodule AgoraWeb.GatheringLive do
   state, the hook only attaches the manifest URL to an <audio> element.
   """
 
-  use AgoraWeb, :live_view
+  use KhenesWeb, :live_view
 
-  alias Agora.{Gatherings, Recordings}
-  alias AgoraWeb.Presence
+  alias Khenes.{Gatherings, Recordings}
+  alias KhenesWeb.Presence
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -18,8 +18,8 @@ defmodule AgoraWeb.GatheringLive do
     topic = "gathering:#{gathering.id}"
 
     if connected?(socket) do
-      Phoenix.PubSub.subscribe(Agora.PubSub, topic)
-      Phoenix.PubSub.subscribe(Agora.PubSub, "user:#{socket.assigns.current_user.id}:recordings")
+      Phoenix.PubSub.subscribe(Khenes.PubSub, topic)
+      Phoenix.PubSub.subscribe(Khenes.PubSub, "user:#{socket.assigns.current_user.id}:recordings")
 
       {:ok, _} =
         Presence.track(self(), topic, socket.assigns.current_user.id, %{

@@ -1,4 +1,4 @@
-# Agora media core — wiring it together
+# Khenes media core — wiring it together
 
 ## mix.exs deps
 
@@ -24,29 +24,29 @@ FFmpeg must be on the host: `apt install ffmpeg`.
 
 ```elixir
 children = [
-  Agora.Repo,
-  {Phoenix.PubSub, name: Agora.PubSub},
-  AgoraWeb.Presence,
-  {Oban, Application.fetch_env!(:agora, Oban)},
-  Agora.Media.GatheringRegistry,
-  Agora.Media.GatheringSupervisor,
+  Khenes.Repo,
+  {Phoenix.PubSub, name: Khenes.PubSub},
+  KhenesWeb.Presence,
+  {Oban, Application.fetch_env!(:khenes, Oban)},
+  Khenes.Media.GatheringRegistry,
+  Khenes.Media.GatheringSupervisor,
   {Membrane.RTMPServer,
    port: 1935,
-   handle_new_client: &Agora.Media.RTMPEndpoint.handle_new_client/3},
-  AgoraWeb.Endpoint
+   handle_new_client: &Khenes.Media.RTMPEndpoint.handle_new_client/3},
+  KhenesWeb.Endpoint
 ]
 ```
 
 ## config
 
 ```elixir
-config :agora,
-  media_root: "/var/agora/media",          # local disk for live segments
-  recordings_bucket: "agora-recordings",   # R2 bucket
-  cdn_base_url: "https://cdn.agora.example"
+config :khenes,
+  media_root: "/var/khenes/media",          # local disk for live segments
+  recordings_bucket: "khenes-recordings",   # R2 bucket
+  cdn_base_url: "https://cdn.khenes.example"
 
-config :agora, Oban,
-  repo: Agora.Repo,
+config :khenes, Oban,
+  repo: Khenes.Repo,
   queues: [media: 5, default: 10]
 
 config :ex_aws,
@@ -93,7 +93,7 @@ Point the CDN at `/media/gatherings/:id/index.m3u8`. In dev, a plain
 `Plug.Static` on `media_root` works:
 
 ```elixir
-plug Plug.Static, at: "/media", from: {:agora, :media_root_runtime}
+plug Plug.Static, at: "/media", from: {:khenes, :media_root_runtime}
 ```
 
 In prod put nginx or the CDN directly on the directory — segments are

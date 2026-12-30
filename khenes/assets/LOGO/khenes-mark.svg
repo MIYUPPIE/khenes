@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1000" height="1000">
+  <defs>
+    <linearGradient id="light" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#7d0000"/><stop offset="1" stop-color="#a10000"/>
+    </linearGradient>
+    <linearGradient id="dark" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#2a0000"/><stop offset="1" stop-color="#5a0002"/>
+    </linearGradient>
+    <mask id="cuts" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000">
+      <rect width="1000" height="1000" fill="#fff"/>
+      <path d="M55 540 C230 730 690 760 945 385 C900 640 700 815 470 818 C270 820 110 700 55 540 Z" fill="#000" stroke="#000" stroke-width="34" stroke-linejoin="round"/>
+      <path d="M60 470 Q430 300 800 455" fill="none" stroke="#000" stroke-width="16"/>
+    </mask>
+    <mask id="seams" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000">
+      <rect width="1000" height="1000" fill="#fff"/>
+      <g stroke="#000" stroke-width="14">
+        <path d="M200 600 L250 860"/><path d="M430 650 L355 880"/><path d="M835 450 L930 560"/>
+      </g>
+    </mask>
+  </defs>
+  <g mask="url(#cuts)" stroke-linejoin="round" stroke-width="8">
+    <!-- stem, with a separate slanted cap -->
+    <path fill="url(#light)" stroke="#8f0000" d="M225 70 L375 140 L375 205 L225 135 Z"/>
+    <path fill="url(#light)" stroke="#8a0000" d="M225 153 L375 223 L375 935 L225 865 Z"/>
+    <!-- upper arm -->
+    <path fill="url(#light)" stroke="#8c0000" d="M695 75 L845 105 L530 495 L393 495 L393 450 Z"/>
+    <!-- lower arm -->
+    <path fill="url(#dark)" stroke="#4a0001" d="M393 510 L535 510 L850 900 L695 935 L393 560 Z"/>
+  </g>
+  <!-- the sweep that wraps the letter, cut into facets like the letter itself -->
+  <g mask="url(#seams)">
+    <path fill="url(#dark)" d="M55 540 C230 730 690 760 945 385 C900 640 700 815 470 818 C270 820 110 700 55 540 Z"/>
+    <clipPath id="b"><path d="M55 540 C230 730 690 760 945 385 C900 640 700 815 470 818 C270 820 110 700 55 540 Z"/></clipPath>
+    <g clip-path="url(#b)">
+      <path fill="url(#light)" d="M0 0 L85 0 L254 880 L0 880 Z"/>
+      <path fill="url(#light)" d="M882 0 L1000 0 L1000 620 Z"/>
+    </g>
+  </g>
+</svg>

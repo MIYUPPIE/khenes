@@ -1,4 +1,4 @@
-defmodule Agora.Workers.ClipBuilder do
+defmodule Khenes.Workers.ClipBuilder do
   @moduledoc """
   Turns a listener's Recording (start_seq..end_seq) into a downloadable
   .m4a and pushes the link back to their LiveView over PubSub.
@@ -12,7 +12,7 @@ defmodule Agora.Workers.ClipBuilder do
   use Oban.Worker, queue: :media, max_attempts: 3
 
   require Logger
-  alias Agora.{Media, Recordings}
+  alias Khenes.{Media, Recordings}
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"recording_id" => recording_id} = args}) do
@@ -78,20 +78,20 @@ defmodule Agora.Workers.ClipBuilder do
     {:ok, _} =
       ExAws.S3.put_object(bucket(), key, body,
         content_type: content_type(format),
-        content_disposition: ~s(attachment; filename="agora-gathering.#{format}")
+        content_disposition: ~s(attachment; filename="khenes-gathering.#{format}")
       )
       |> ExAws.request()
 
-    url = "#{Application.fetch_env!(:agora, :cdn_base_url)}/#{key}"
+    url = "#{Application.fetch_env!(:khenes, :cdn_base_url)}/#{key}"
 
     {:ok, recording} =
       recording
       |> Ecto.Changeset.change(status: :ready, download_url: url, byte_size: byte_size(body))
-      |> Agora.Repo.update()
+      |> Khenes.Repo.update()
 
     # Wake up the listener's LiveView: their download is ready.
     Phoenix.PubSub.broadcast(
-      Agora.PubSub,
+      Khenes.PubSub,
       "user:#{recording.user_id}:recordings",
       {:recording_ready, recording.id, url}
     )
@@ -102,10 +102,10 @@ defmodule Agora.Workers.ClipBuilder do
   defp fail(recording, reason) do
     recording
     |> Ecto.Changeset.change(status: :failed)
-    |> Agora.Repo.update()
+    |> Khenes.Repo.update()
 
     Phoenix.PubSub.broadcast(
-      Agora.PubSub,
+      Khenes.PubSub,
       "user:#{recording.user_id}:recordings",
       {:recording_failed, recording.id}
     )
@@ -120,7 +120,7 @@ defmodule Agora.Workers.ClipBuilder do
     |> Enum.find(&String.contains?(&1, "header"))
   end
 
-  defp bucket, do: Application.fetch_env!(:agora, :recordings_bucket)
+  defp bucket, do: Application.fetch_env!(:khenes, :recordings_bucket)
 
   defp content_type("mp3"), do: "audio/mpeg"
   defp content_type(_), do: "audio/mp4"

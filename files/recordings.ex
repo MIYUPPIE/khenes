@@ -1,4 +1,4 @@
-defmodule Agora.Recordings do
+defmodule Khenes.Recordings do
   @moduledoc """
   Listener-side recording of a live Gathering.
 
@@ -14,9 +14,9 @@ defmodule Agora.Recordings do
   """
 
   import Ecto.Query
-  alias Agora.Repo
-  alias Agora.Recordings.Recording
-  alias Agora.Media
+  alias Khenes.Repo
+  alias Khenes.Recordings.Recording
+  alias Khenes.Media
 
   def start_recording(user_id, gathering_id) do
     %Recording{}
@@ -52,7 +52,7 @@ defmodule Agora.Recordings do
       {:ok, recording} ->
         {:ok, _job} =
           %{recording_id: recording.id}
-          |> Agora.Workers.ClipBuilder.new()
+          |> Khenes.Workers.ClipBuilder.new()
           |> Oban.insert()
 
         {:ok, recording}
@@ -71,13 +71,13 @@ defmodule Agora.Recordings do
   end
 end
 
-defmodule Agora.Recordings.Recording do
+defmodule Khenes.Recordings.Recording do
   use Ecto.Schema
   import Ecto.Changeset
 
   schema "recordings" do
-    belongs_to :user, Agora.Accounts.User
-    belongs_to :gathering, Agora.Gatherings.Gathering
+    belongs_to :user, Khenes.Accounts.User
+    belongs_to :gathering, Khenes.Gatherings.Gathering
 
     field :start_seq, :integer
     field :end_seq, :integer
@@ -95,12 +95,12 @@ defmodule Agora.Recordings.Recording do
   end
 end
 
-defmodule Agora.Media.GatheringSegment do
+defmodule Khenes.Media.GatheringSegment do
   use Ecto.Schema
   import Ecto.Changeset
 
   schema "gathering_segments" do
-    belongs_to :gathering, Agora.Gatherings.Gathering
+    belongs_to :gathering, Khenes.Gatherings.Gathering
     field :sequence, :integer
     field :filename, :string
     field :byte_size, :integer
